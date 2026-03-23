@@ -1,0 +1,88 @@
+name: NCP Object Storage 리버라이즈 클라이언트 자동화배포(Dist파일)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-liveraiz-client-prod
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      NODE_VERSION: "22" # 코덱스로 검증확인
+      BUILD_DIR: "dist" # 코덱스 및 cli로 검증확인
+      NCP_BUCKET: "liveraiz-immersive-surgical-workspace"
+      NCP_ENDPOINT: "https://kr.object.ncloudstorage.com"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Print Node and npm versions
+        run: |
+          node -v
+          npm -v
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build client
+        run: npm run build
+
+      - name: Verify dist output
+        run: |
+          if [ ! -d "${BUILD_DIR}" ]; then
+            echo "ERROR: Build output directory '${BUILD_DIR}' not found."
+            exit 1
+          fi
+
+          if [ ! -f "${BUILD_DIR}/index.html" ]; then
+            echo "ERROR: '${BUILD_DIR}/index.html' not found."
+            exit 1
+          fi
+
+          echo "Build output verified:"
+          find "${BUILD_DIR}" -maxdepth 2 -type f | sort | head -200
+
+      - name: Install AWS CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y awscli
+
+      - name: Configure AWS CLI for NCP Object Storage # 키 값은 secret setting에 저장
+        run: |
+          aws configure set aws_access_key_id "${{ secrets.NCP_ACCESS_KEY_ID }}"
+          aws configure set aws_secret_access_key "${{ secrets.NCP_SECRET_ACCESS_KEY }}"
+          aws configure set default.region "us-east-1"
+
+      - name: Deploy dist to NCP Object Storage
+        run: |
+          aws --endpoint-url "${NCP_ENDPOINT}" \
+            s3 sync "${BUILD_DIR}" "s3://${NCP_BUCKET}" \
+            --delete \
+            --acl public-read
+
+      - name: Validate uploaded index.html
+        run: |
+          aws --endpoint-url "${NCP_ENDPOINT}" \
+            s3api head-object \
+            --bucket "${NCP_BUCKET}" \
+            --key "index.html"
+
+      - name: Print deployment URL
+        run: |
+          echo "Deployment completed successfully."
+          echo "Website URL: http://${NCP_BUCKET}.s3-website.kr.object.ncloudstorage.com/"
