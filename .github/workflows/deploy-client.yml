@@ -65,6 +65,10 @@ jobs:
           aws configure set aws_secret_access_key "${{ secrets.NCP_SECRET_ACCESS_KEY }}"
           aws configure set default.region "us-east-1"
 
+      - name: Check bucket list access
+        run: |
+          aws --endpoint-url "${NCP_ENDPOINT}" s3 ls "s3://${NCP_BUCKET}"
+
       - name: Deploy dist to NCP Object Storage
         run: |
           aws --endpoint-url "${NCP_ENDPOINT}" \
