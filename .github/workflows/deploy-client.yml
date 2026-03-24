@@ -1,4 +1,4 @@
-name: NCP Object Storage 리버라이즈 클라이언트 자동화배포(Dist파일)
+name: NCP Object Storage 자동화배포(index.html 캐싱)
 
 on:
   push:
@@ -16,10 +16,10 @@ jobs:
     timeout-minutes: 20
 
     env:
-      NODE_VERSION: "22"
-      BUILD_DIR: "dist"
-      NCP_BUCKET: "liveraiz-immersive-surgical-workspace"
-      NCP_ENDPOINT: "https://kr.object.ncloudstorage.com"
+      NODE_VERSION: "22" # 코덱스 통하여 검증
+      BUILD_DIR: "dist" # 파일 확인
+      NCP_BUCKET: "liveraiz-immersive-surgical-workspace" # 업로드 버킷
+      NCP_ENDPOINT: "https://kr.object.ncloudstorage.com" # 버킷 주소
 
     steps:
       - name: Checkout repository
@@ -50,30 +50,35 @@ jobs:
             echo "ERROR: Build output directory '${BUILD_DIR}' not found."
             exit 1
           fi
-
           if [ ! -f "${BUILD_DIR}/index.html" ]; then
             echo "ERROR: '${BUILD_DIR}/index.html' not found."
             exit 1
           fi
-
           echo "Build output verified:"
           find "${BUILD_DIR}" -maxdepth 2 -type f | sort | head -200
 
-      - name: Configure AWS CLI for NCP Object Storage
+      - name: Configure AWS CLI for NCP Object Storage # NCP OS 분리하여 액세스키 저장
         run: |
-          aws configure set aws_access_key_id "${{ secrets.NCP_ACCESS_KEY_ID }}"
-          aws configure set aws_secret_access_key "${{ secrets.NCP_SECRET_ACCESS_KEY }}"
+          aws configure set aws_access_key_id "${{ secrets.NCP_OS_ACCESS_KEY_ID }}"
+          aws configure set aws_secret_access_key "${{ secrets.NCP_OS_SECRET_ACCESS_KEY }}"
           aws configure set default.region "us-east-1"
 
-      - name: Check bucket list access
+      - name: Check bucket list access # 버킷 리스트 확인
         run: |
           aws --endpoint-url "${NCP_ENDPOINT}" s3 ls "s3://${NCP_BUCKET}"
 
-      - name: Deploy dist to NCP Object Storage
+      - name: Deploy static assets to NCP Object Storage
         run: |
           aws --endpoint-url "${NCP_ENDPOINT}" \
             s3 sync "${BUILD_DIR}" "s3://${NCP_BUCKET}" \
-            --delete
+            --delete \
+            --exclude "index.html"
+
+      - name: Upload index.html with no-cache
+        run: |
+          aws --endpoint-url "${NCP_ENDPOINT}" \
+            s3 cp "${BUILD_DIR}/index.html" "s3://${NCP_BUCKET}/index.html" \
+            --cache-control "no-cache"
 
       - name: Validate uploaded index.html
         run: |
