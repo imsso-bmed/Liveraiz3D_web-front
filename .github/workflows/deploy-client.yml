@@ -16,10 +16,10 @@ jobs:
     timeout-minutes: 20
 
     env:
-      NODE_VERSION: "22" # 코덱스 통하여 검증
-      BUILD_DIR: "dist" # 파일 확인
-      NCP_BUCKET: "liveraiz-immersive-surgical-workspace" # 업로드 버킷
-      NCP_ENDPOINT: "https://kr.object.ncloudstorage.com" # 버킷 주소
+      NODE_VERSION: "22"
+      BUILD_DIR: "dist"
+      NCP_BUCKET: "liveraiz-immersive-surgical-workspace"
+      NCP_ENDPOINT: "https://kr.object.ncloudstorage.com"
 
     steps:
       - name: Checkout repository
@@ -35,8 +35,15 @@ jobs:
           node -v
           npm -v
 
-      - name: Check AWS CLI
-        run: aws --version
+      - name: Install AWS CLI v1 # aws cli 버전을 1버전으로 우선적용
+        run: |
+          python3 -m pip install --upgrade --user "awscli<2"
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Check AWS CLI version
+        run: |
+          which aws
+          aws --version
 
       - name: Install dependencies
         run: npm ci
@@ -57,21 +64,22 @@ jobs:
           echo "Build output verified:"
           find "${BUILD_DIR}" -maxdepth 2 -type f | sort | head -200
 
-      - name: Configure AWS CLI for NCP Object Storage # NCP OS 분리하여 액세스키 저장
+      - name: Configure AWS CLI for NCP Object Storage
         run: |
           aws configure set aws_access_key_id "${{ secrets.NCP_OS_ACCESS_KEY_ID }}"
           aws configure set aws_secret_access_key "${{ secrets.NCP_OS_SECRET_ACCESS_KEY }}"
           aws configure set default.region "us-east-1"
 
-      - name: Check bucket list access # 버킷 리스트 확인
+      - name: Check bucket list access
         run: |
-          aws --endpoint-url "${NCP_ENDPOINT}" s3 ls "s3://${NCP_BUCKET}"
+          aws --endpoint-url "${NCP_ENDPOINT}" \
+            s3 ls "s3://${NCP_BUCKET}"
 
       - name: Test upload permission
         run: |
           echo "test" > test.txt
           aws --endpoint-url "${NCP_ENDPOINT}" \
-          s3 cp test.txt "s3://${NCP_BUCKET}/test.txt"
+            s3 cp test.txt "s3://${NCP_BUCKET}/test.txt"
 
       - name: Deploy static assets to NCP Object Storage
         run: |
