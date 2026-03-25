@@ -26,6 +26,9 @@ export class LassoEditor {
         this.lassoCanvas = document.getElementById('lassoCanvas');
         this.ctx = this.lassoCanvas.getContext('2d');
         this.scissorIcon = document.getElementById('scissorIcon');
+        this.resizeFrame = null;
+        this.observedCanvasElements = new Set();
+        this.overlayResizeObserver = new ResizeObserver(() => this.scheduleResizeCanvas());
 
         // ✅ Niivue 볼륨 뷰어용 라쏘 캔버스 생성
         this.createVolumeOverlays();
@@ -54,7 +57,8 @@ export class LassoEditor {
         this.lastUpdateTime = 0; // 성능 최적화용
 
         this.resizeCanvas();
-        window.addEventListener('resize', () => this.resizeCanvas());
+        this.observeCanvasElement(this.canvas);
+        window.addEventListener('resize', () => this.scheduleResizeCanvas());
 
         // ✅ 이벤트 핸들러 고정 (removeEventListeners 문제 해결)
         this.boundOnMouseDown = this.onMouseDown.bind(this);
@@ -199,10 +203,16 @@ export class LassoEditor {
 
     setRenderInstance(nvRender) {
         this.nvRender = nvRender;
+        const renderCanvas = document.getElementById('canvasMulti');
+        this.observeCanvasElement(renderCanvas);
+        this.scheduleResizeCanvas();
     }
 
     setMultiInstance(nvMulti) {
         this.nvMulti = nvMulti;
+        const multiCanvas = document.getElementById('canvasTop');
+        this.observeCanvasElement(multiCanvas);
+        this.scheduleResizeCanvas();
     }
 
     setTopLeftView(topLeftView) {
@@ -228,17 +238,21 @@ export class LassoEditor {
 
     createOverlayCanvas(targetCanvas, id) {
         const overlay = document.createElement('canvas');
+        const rect = targetCanvas.getBoundingClientRect();
         overlay.id = id;
         overlay.style.position = 'absolute';
         overlay.style.top = '0';
         overlay.style.left = '0';
         overlay.style.pointerEvents = 'none';
         overlay.style.zIndex = '10';
-        overlay.width = targetCanvas.width || targetCanvas.clientWidth;
-        overlay.height = targetCanvas.height || targetCanvas.clientHeight;
+        overlay.width = Math.round(rect.width || targetCanvas.clientWidth || targetCanvas.width || 0);
+        overlay.height = Math.round(rect.height || targetCanvas.clientHeight || targetCanvas.height || 0);
+        overlay.style.width = `${rect.width || targetCanvas.clientWidth || targetCanvas.width || 0}px`;
+        overlay.style.height = `${rect.height || targetCanvas.clientHeight || targetCanvas.height || 0}px`;
 
         targetCanvas.parentNode.style.position = 'relative';
         targetCanvas.parentNode.appendChild(overlay);
+        this.observeCanvasElement(targetCanvas);
 
         return overlay;
     }
@@ -247,36 +261,65 @@ export class LassoEditor {
     updateNiivueInstances(nvRender, nvMulti) {
         this.nvRender = nvRender;
         this.nvMulti = nvMulti;
+        this.observeCanvasElement(document.getElementById('canvasMulti'));
+        this.observeCanvasElement(document.getElementById('canvasTop'));
+        this.scheduleResizeCanvas();
+    }
+
+    observeCanvasElement(canvasElement) {
+        if (!canvasElement || this.observedCanvasElements.has(canvasElement)) {
+            return;
+        }
+
+        this.overlayResizeObserver.observe(canvasElement);
+        this.observedCanvasElements.add(canvasElement);
+    }
+
+    scheduleResizeCanvas() {
+        if (this.resizeFrame != null) {
+            return;
+        }
+
+        this.resizeFrame = requestAnimationFrame(() => {
+            this.resizeFrame = null;
+            this.resizeCanvas();
+        });
     }
 
     resizeCanvas() {
         const rect = this.canvas.getBoundingClientRect();
+        const lassoWidth = Math.round(rect.width);
+        const lassoHeight = Math.round(rect.height);
 
         // ✅ 라쏘 캔버스의 내부 픽셀 크기 설정
-        this.lassoCanvas.width = rect.width;
-        this.lassoCanvas.height = rect.height;
+        this.lassoCanvas.width = lassoWidth;
+        this.lassoCanvas.height = lassoHeight;
 
         // ✅ CSS 스타일 크기도 맞춰줌
-        this.lassoCanvas.style.width = `${rect.width}px`;
-        this.lassoCanvas.style.height = `${rect.height}px`;
+        this.lassoCanvas.style.width = `${lassoWidth}px`;
+        this.lassoCanvas.style.height = `${lassoHeight}px`;
 
         // ✅ 볼륨 오버레이 캔버스도 동일하게 조정
         if (this.renderOverlay && this.nvRender) {
             const renderCanvas = document.getElementById('canvasMulti');
             const rRect = renderCanvas.getBoundingClientRect();
-            this.renderOverlay.width = rRect.width;
-            this.renderOverlay.height = rRect.height;
-            this.renderOverlay.style.width = `${rRect.width}px`;
-            this.renderOverlay.style.height = `${rRect.height}px`;
+            const renderWidth = Math.round(rRect.width);
+            const renderHeight = Math.round(rRect.height);
+            this.renderOverlay.width = renderWidth;
+            this.renderOverlay.height = renderHeight;
+            this.renderOverlay.style.width = `${renderWidth}px`;
+            this.renderOverlay.style.height = `${renderHeight}px`;
         }
 
         if (this.multiOverlay && this.nvMulti) {
             const multiCanvas = document.getElementById('canvasTop');
             const mRect = multiCanvas.getBoundingClientRect();
-            this.multiOverlay.width = mRect.width;
-            this.multiOverlay.height = mRect.height;
-            this.multiOverlay.style.width = `${mRect.width}px`;
-            this.multiOverlay.style.height = `${mRect.height}px`;
+            const multiWidth = Math.round(mRect.width);
+            const multiHeight = Math.round(mRect.height);
+            this.multiOverlay.width = multiWidth;
+            this.multiOverlay.height = multiHeight;
+            this.multiOverlay.style.width = `${multiWidth}px`;
+            this.multiOverlay.style.height = `${multiHeight}px`;
         }
     }
 

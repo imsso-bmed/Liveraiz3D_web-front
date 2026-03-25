@@ -218,13 +218,13 @@ export async function handleConvertNiftiTo3D(niftiFile, segmentationModel) {
     );
     console.log("✅ NRRD URL:", nrrdUrl);
 
-    try {
-      await downloadInferenceArtifacts(niftiFile, nrrdUrl);
-      status.textContent = '✅ 추론 결과 다운로드 완료';
-    } catch (downloadError) {
-      console.warn('추론 결과 자동 다운로드 실패:', downloadError);
-      status.textContent = `⚠️ 결과 다운로드 실패: ${downloadError.message}`;
-    }
+    // try {
+    //   await downloadInferenceArtifacts(niftiFile, nrrdUrl);
+    //   status.textContent = '✅ 추론 결과 다운로드 완료';
+    // } catch (downloadError) {
+    //   console.warn('추론 결과 자동 다운로드 실패:', downloadError);
+    //   status.textContent = `⚠️ 결과 다운로드 실패: ${downloadError.message}`;
+    // }
 
     // ✅ 서버 색상 기반 Niivue colormap 생성
     const colorMap = getColorMapByModel(segmentationModel);

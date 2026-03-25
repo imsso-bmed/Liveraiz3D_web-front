@@ -107,10 +107,13 @@ export default function App() {
   const healthCheckInFlightRef = useRef(false);
   const segmentationModels = [
     'HCC-CT-PP30',
+    'POST-OP-HCC-CT-PP30-Spleen',
     'HCC-MR20min',
+    'HCC-MR20min-Spleen',
     'HCC-MRPP',
     'LDLT-MRCP3Dgrase',
     'LDLT-Recip70',
+    'LDKT-CT-AP-814',
     'PDAC-Pancreas',
     'PS-Flap100',
     'Kidney-CT-AP',

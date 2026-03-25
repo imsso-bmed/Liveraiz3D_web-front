@@ -235,6 +235,15 @@ const colorMap_HCC_CT_PP30 = {
     9: [255, 215, 0, 255]
 } 
 
+const labelMap_POST_OP_HCC_CT_PP30_Spleen = {
+    1: [218, 108, 110, 255],
+    2: [139, 186, 255, 255],
+    3: [193, 157, 255, 255],
+    4: [157, 108, 162, 255],
+    5: [234, 36, 36, 255],
+    6: [255, 215, 0, 255]
+}
+
 export const getLabelMapByModel = (modelName) => {
     switch (modelName) {
         case 'HCC-CT-PP30':
@@ -243,6 +252,8 @@ export const getLabelMapByModel = (modelName) => {
             return labelMap_HCC_MR20min_30;
         case 'HCC-MRPP':
             return labelMap_HCC_MRPP_104;
+        case 'POST-OP-HCC-CT-PP30-Spleen':
+            return labelMap_POST_OP_HCC_CT_PP30_Spleen;
         case 'LDLT-MRCP3Dgrase':
             return labelMap_LDLT_MRCP3Dgrase100;
         case 'LDLT-Recip70':
@@ -269,6 +280,8 @@ export const getColorMapByModel = (modelName) => {
             return colorMap_HCC_MR20min_30;
         case 'HCC-MRPP':
             return colorMap_HCC_MRPP_104;
+        case 'POST-OP-HCC-CT-PP30-Spleen':
+            return colorMap_HCC_CT_PP30; // Spleen 포함 모델은 기존 HCC-CT-PP30 색상맵 사용
         case 'LDLT-MRCP3Dgrase':
             return colorMap_LDLT_MRCP3Dgrase100;
         case 'LDLT-Recip70':
