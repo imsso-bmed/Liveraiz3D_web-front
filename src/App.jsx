@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import './styles.css';
 import { IconButton } from './components/IconButton.jsx';
 import { MeshSidebar } from './components/MeshSidebar.jsx';
@@ -16,9 +16,16 @@ import {
   setVolumeImageToAxialView,
   setVolumeImageToCoronalAndSagittalView
 } from './features/viewer/niiViewer.js'
+import {
+  formatDicomTagKey,
+  isDicomCoreTagKey,
+  mapDicomMetadataKeysWithNames,
+  pickDicomCoreMetadataOnly,
+} from './features/dicom/dicomTagLabels.js';
 
 const NIFTI_EXT_REGEX = /\.nii(\.gz)?$/i;
 const JSON_EXT_REGEX = /\.json$/i;
+const NRRD_EXT_REGEX = /\.nrrd$/i;
 const HEALTH_CHECK_URL = 'https://smc-ssiso-ai.ngrok.app/health';
 // const HEALTH_CHECK_URL = 'http://localhost:8000/health';
 
@@ -32,6 +39,45 @@ const sortByBaseNameLength = (a, b) => (
   stripNiftiExtension(a.name).length - stripNiftiExtension(b.name).length
   || a.name.localeCompare(b.name)
 );
+
+function toSerializableForHeader(value, depth = 0, visited = new WeakSet()) {
+  if (value == null) return value;
+  if (depth > 6) return '[max-depth]';
+  if (typeof value === 'function') return undefined;
+  if (typeof value !== 'object') return value;
+
+  if (ArrayBuffer.isView(value)) {
+    return Array.from(value);
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item) => toSerializableForHeader(item, depth + 1, visited));
+  }
+
+  if (visited.has(value)) {
+    return '[circular]';
+  }
+  visited.add(value);
+
+  const output = {};
+  Object.entries(value).forEach(([key, child]) => {
+    const serialized = toSerializableForHeader(child, depth + 1, visited);
+    if (serialized !== undefined) {
+      output[key] = serialized;
+    }
+  });
+  return output;
+}
+
+function extractNiftiHeaderInfo(image, fileName = '') {
+  const hdr = image?.hdr || null;
+  const matRAS = image?.matRAS || null;
+  return {
+    fileName,
+    hdr: toSerializableForHeader(hdr),
+    matRAS: toSerializableForHeader(matRAS),
+  };
+}
 
 function pickPrimaryNiftiFile(resultFileList) {
   const niftiFiles = resultFileList.filter((file) => NIFTI_EXT_REGEX.test(file.name));
@@ -57,6 +103,7 @@ function pickPrimaryNiftiFile(resultFileList) {
 
 export default function App() {
   const mainModuleRef = useRef(null);
+  const testVolumeInputRef = useRef(null);
   const healthCheckInFlightRef = useRef(false);
   const segmentationModels = [
     'HCC-CT-PP30',
@@ -77,8 +124,15 @@ export default function App() {
   const [dicomParseError, setDicomParseError] = useState('');
   const [selectedSeriesKey, setSelectedSeriesKey] = useState('');
   const [selectedNiftiFile, setSelectedNiftiFile] = useState(null);
+  const [selectedNiftiHeaderInfo, setSelectedNiftiHeaderInfo] = useState(null);
+  const [isCompressingNifti, setIsCompressingNifti] = useState(false);
   const [selectedSegmentationModel, setSelectedSegmentationModel] = useState(segmentationModels[0]);
   const [inferenceServerStatus, setInferenceServerStatus] = useState('busy');
+
+  const selectedSeriesInfo = useMemo(
+    () => dicomSummary?.series?.find((series) => series.seriesKey === selectedSeriesKey) || null,
+    [dicomSummary, selectedSeriesKey],
+  );
 
 
   useEffect(() => {
@@ -145,13 +199,33 @@ export default function App() {
   const handleSidebarToggle = callMainHandler('handleSidebarToggle');
   const handleEditModeToggle = callMainHandler('handleEditModeToggle');
 
-  const handleTestLoad = async () => {
-    if (!mainModuleRef.current?.loadTestVolumes) return;
+  const handleTestLoad = () => {
+    if (!testVolumeInputRef.current) return;
+    testVolumeInputRef.current.value = '';
+    testVolumeInputRef.current.click();
+  };
+
+  const handleTestVolumeFilesSelected = async (event) => {
+    const selectedFiles = Array.from(event.target.files || []);
     const statusEl = document.getElementById('status');
+
+    if (!mainModuleRef.current?.loadTestVolumesFromFiles) return;
+    if (selectedFiles.length === 0) return;
+
+    const niftiFile = selectedFiles.find((file) => NIFTI_EXT_REGEX.test(file.name));
+    const nrrdFile = selectedFiles.find((file) => NRRD_EXT_REGEX.test(file.name));
+    if (!niftiFile || !nrrdFile) {
+      statusEl && (statusEl.textContent = '❌ .nii(.gz) 파일과 .nrrd 파일을 모두 선택하세요.');
+      return;
+    }
+
     try {
       setIsTestLoading(true);
-      statusEl && (statusEl.textContent = '로딩 중... ⏳');
-      const meshes = await mainModuleRef.current.loadTestVolumes();
+      statusEl && (statusEl.textContent = '선택 파일 로딩 중... ⏳');
+      if (typeof mainModuleRef.current.resetWorkspaceForNewInput === 'function') {
+        await mainModuleRef.current.resetWorkspaceForNewInput();
+      }
+      const meshes = await mainModuleRef.current.loadTestVolumesFromFiles(niftiFile, nrrdFile);
       statusEl && (statusEl.textContent = '✅ 테스트 볼륨 로드 완료');
       return meshes;
     } catch (err) {
@@ -173,6 +247,7 @@ export default function App() {
     const statusEl = document.getElementById('status');
     setSelectedSeriesKey(seriesKey);
     setSelectedNiftiFile(null);
+    setSelectedNiftiHeaderInfo(null);
 
     try {
       if (typeof mod?.resetWorkspaceForNewInput === 'function') {
@@ -184,6 +259,28 @@ export default function App() {
 
     const selectedSeries = summarySource?.series?.find((series) => series.seriesKey === seriesKey);
     if (!selectedSeries) return;
+
+    const namedCommonMetadata = mapDicomMetadataKeysWithNames(
+      pickDicomCoreMetadataOnly(selectedSeries.commonMetadata || {})
+    );
+    const namedVaryingTags = (selectedSeries.varyingTags || [])
+      .filter((tag) => isDicomCoreTagKey(tag))
+      .map((tag) => formatDicomTagKey(tag));
+    const instanceDiffsForLog = (selectedSeries.metadataByInstanceCompact || selectedSeries.metadataByInstance || []).map((item) => ({
+      ...item,
+      metadata: mapDicomMetadataKeysWithNames(
+        pickDicomCoreMetadataOnly(item?.metadata || {})
+      ),
+    }));
+
+    console.groupCollapsed(`[DICOM META] ${selectedSeries.seriesDescription || '-'} (${seriesKey})`);
+    console.log('selected series', selectedSeries);
+    console.log('common metadata', namedCommonMetadata);
+    console.log('varying tags', namedVaryingTags);
+    instanceDiffsForLog.forEach((instanceMeta, index) => {
+      console.log(`[instance diff ${index + 1}]`, instanceMeta);
+    });
+    console.groupEnd();
 
     const selectedPaths = new Set(selectedSeries?.filePaths || []);
     const selectedDicomFiles = (filesSource ?? []).filter((file) =>
@@ -205,6 +302,7 @@ export default function App() {
       // Create NiiImage from the converted nifti file.
       // assume second of array is .nii file
       const image = await NVImage.loadFromFile({file: niftiFile}); 
+      setSelectedNiftiHeaderInfo(extractNiftiHeaderInfo(image, niftiFile.name));
       const topLeft = await setVolumeImageToAxialView(image);
       const bottomView = await setVolumeImageToCoronalAndSagittalView(image);
 
@@ -222,6 +320,7 @@ export default function App() {
     setAllDicomFiles(normalizedFiles);
     setDicomParseError('');
     setSelectedNiftiFile(null);
+    setSelectedNiftiHeaderInfo(null);
     setSelectedSeriesKey('');
     setDicomSummary(null);
     setIsConverting3D(false);
@@ -294,8 +393,91 @@ export default function App() {
     }
   };
 
+  const handleDownloadSelectedNifti = () => {
+    const statusEl = document.getElementById('status');
+
+    if (!selectedSeriesKey) {
+      statusEl && (statusEl.textContent = '❌ 먼저 Series를 선택하세요.');
+      return;
+    }
+
+    if (!selectedNiftiFile) {
+      statusEl && (statusEl.textContent = '❌ 선택한 Series의 NIfTI가 아직 준비되지 않았습니다.');
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(selectedNiftiFile);
+    const anchor = document.createElement('a');
+    anchor.href = objectUrl;
+    anchor.download = selectedNiftiFile.name || `${selectedSeriesKey}.nii.gz`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(objectUrl);
+
+    statusEl && (statusEl.textContent = `✅ 다운로드 시작: ${anchor.download}`);
+  };
+
+  const handleDownloadSelectedNiftiGzip = async () => {
+    const statusEl = document.getElementById('status');
+
+    if (!selectedSeriesKey) {
+      statusEl && (statusEl.textContent = '❌ 먼저 Series를 선택하세요.');
+      return;
+    }
+
+    if (!selectedNiftiFile) {
+      statusEl && (statusEl.textContent = '❌ 선택한 Series의 NIfTI가 아직 준비되지 않았습니다.');
+      return;
+    }
+
+    try {
+      setIsCompressingNifti(true);
+      statusEl && (statusEl.textContent = 'NIfTI gzip 압축 중...');
+
+      let blobToDownload = selectedNiftiFile;
+      let downloadName = selectedNiftiFile.name || `${selectedSeriesKey}.nii.gz`;
+      const isAlreadyGzip = /\.gz$/i.test(downloadName);
+
+      if (!isAlreadyGzip) {
+        if (typeof CompressionStream === 'undefined') {
+          throw new Error('현재 브라우저는 gzip 압축(CompressionStream)을 지원하지 않습니다.');
+        }
+
+        const sourceStream = new Blob([await selectedNiftiFile.arrayBuffer()]).stream();
+        const gzipStream = sourceStream.pipeThrough(new CompressionStream('gzip'));
+        blobToDownload = await new Response(gzipStream).blob();
+        downloadName = `${selectedNiftiFile.name || selectedSeriesKey}.gz`;
+      }
+
+      const objectUrl = URL.createObjectURL(blobToDownload);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = downloadName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(objectUrl);
+
+      statusEl && (statusEl.textContent = `✅ 다운로드 시작: ${anchor.download}`);
+    } catch (err) {
+      console.error('gzip download failed:', err);
+      statusEl && (statusEl.textContent = `❌ gzip 다운로드 실패: ${err.message}`);
+    } finally {
+      setIsCompressingNifti(false);
+    }
+  };
+
   return (
     <div className="app-shell">
+      <input
+        ref={testVolumeInputRef}
+        type="file"
+        accept=".nii,.nii.gz,.nrrd"
+        multiple
+        style={{ display: 'none' }}
+        onChange={handleTestVolumeFilesSelected}
+      />
       <header style={headerStyle}>
         <LiveraizLogo />
         <ToolBar>
@@ -389,7 +571,15 @@ export default function App() {
           isDicomParsing={isDicomParsing}
           dicomParseError={dicomParseError}
           selectedSeriesKey={selectedSeriesKey}
+          selectedSeriesInfo={selectedSeriesInfo}
+          selectedNiftiHeaderInfo={selectedNiftiHeaderInfo}
           onSelectSeries={handleSlectedSeriesChanged}
+          canDownloadSelectedNifti={Boolean(selectedSeriesKey && selectedNiftiFile)}
+          selectedNiftiFileName={selectedNiftiFile?.name || ''}
+          onDownloadSelectedNifti={handleDownloadSelectedNifti}
+          canDownloadSelectedNiftiGzip={Boolean(selectedSeriesKey && selectedNiftiFile && !isCompressingNifti)}
+          onDownloadSelectedNiftiGzip={handleDownloadSelectedNiftiGzip}
+          isCompressingNifti={isCompressingNifti}
         />
         <ViewerArea />
       </div>

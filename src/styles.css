@@ -159,6 +159,39 @@ header {
   color: #dcdcdc;
 }
 
+#dicomSummaryContent .dicom-series-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+#dicomSummaryContent .dicom-download-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid #2f6de6;
+  background: #1f5fdd;
+  color: #fff;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#dicomSummaryContent .dicom-download-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#dicomSummaryContent .dicom-selected-file {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: #b7b7b7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 #dicomSummaryContent .dicom-summary-field {
   display: flex;
   justify-content: space-between;
@@ -244,6 +277,59 @@ header {
 #dicomSummaryContent .dicom-failure-list li {
   margin-bottom: 4px;
   word-break: break-word;
+}
+
+#dicomSummaryContent .dicom-info-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+#dicomSummaryContent .dicom-info-modal {
+  width: min(900px, calc(100vw - 32px));
+  max-height: 60%;
+  border-radius: 10px;
+  border: 1px solid #2f2f2f;
+  background: #111;
+  color: #f0f0f0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#dicomSummaryContent .dicom-info-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid #2f2f2f;
+}
+
+#dicomSummaryContent .dicom-info-close {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid #555;
+  background: #222;
+  color: #fff;
+  cursor: pointer;
+}
+
+#dicomSummaryContent .dicom-info-pre {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+  flex: 1;
 }
 
 #topHalf {

@@ -236,7 +236,6 @@ const colorMap_HCC_CT_PP30 = {
 } 
 
 export const getLabelMapByModel = (modelName) => {
-    console.log("getLabelMapByModel called with modelName:", modelName);
     switch (modelName) {
         case 'HCC-CT-PP30':
             return labelMap_HCC_CT_PP30;

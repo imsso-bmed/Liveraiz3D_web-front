@@ -9,6 +9,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@icr/polyseg-wasm": "^0.4.0",
+    "@itk-wasm/image-io": "^1.6.1",
+    "@itk-wasm/mesh-filters": "^1.7.0",
+    "@itk-wasm/mesh-to-poly-data": "^1.1.1",
+    "@kitware/vtk-wasm": "^1.7.3",
+    "@kitware/vtk.js": "^35.3.2",
     "@niivue/dcm2niix": "^1.2.0",
     "@niivue/niivue": "^0.65.0",
     "dicom-parser": "^1.8.21",

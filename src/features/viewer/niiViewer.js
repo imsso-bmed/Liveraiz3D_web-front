@@ -22,6 +22,8 @@ async function initBottomView() {
     backColor: [0, 0, 0, 1],
     dragAndDropEnabled: false,
     isOrientCube: true,
+    // Flip only sagittal left/right presentation.
+    sagittalNoseLeft: true,
   });
 
   const customLayout = [
@@ -189,5 +191,4 @@ export function computeLabelVolumesDict(vol) {
   }
   return out;
 }
-
 

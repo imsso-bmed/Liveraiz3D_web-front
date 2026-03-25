@@ -6,7 +6,15 @@ export function MeshSidebar({
   isDicomParsing,
   dicomParseError,
   selectedSeriesKey,
+  selectedSeriesInfo,
+  selectedNiftiHeaderInfo,
   onSelectSeries,
+  canDownloadSelectedNifti,
+  selectedNiftiFileName,
+  onDownloadSelectedNifti,
+  canDownloadSelectedNiftiGzip,
+  onDownloadSelectedNiftiGzip,
+  isCompressingNifti,
 }) {
   return (
     <div id="meshSidebar">
@@ -22,7 +30,15 @@ export function MeshSidebar({
             isParsing={isDicomParsing}
             error={dicomParseError}
             selectedSeriesKey={selectedSeriesKey}
+            selectedSeriesInfo={selectedSeriesInfo}
+            selectedNiftiHeaderInfo={selectedNiftiHeaderInfo}
             onSelectSeries={onSelectSeries}
+            canDownloadSelectedNifti={canDownloadSelectedNifti}
+            selectedNiftiFileName={selectedNiftiFileName}
+            onDownloadSelectedNifti={onDownloadSelectedNifti}
+            canDownloadSelectedNiftiGzip={canDownloadSelectedNiftiGzip}
+            onDownloadSelectedNiftiGzip={onDownloadSelectedNiftiGzip}
+            isCompressingNifti={isCompressingNifti}
           />
         </div>
       </section>

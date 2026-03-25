@@ -1,4 +1,4 @@
-import { requestMeshesFromSegmentationNrrdUrl } from './features/viewer/renderNrrdMesh.js';
+import { requestMeshesFromSegmentationNrrdUrl } from './features/viewer/renderNrrdMesh';
 import {
   getColorMapByModel
 } from './features/viewer/colorMaps.js';
@@ -99,7 +99,35 @@ function makeNiivueColormapFromLabelColorMap(labelColorMap) {
   return {I, R, G, B, A };
 }
 
+function triggerDownload(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+}
+
+async function downloadInferenceArtifacts(niftiFile, nrrdUrl) {
+  if (niftiFile instanceof Blob) {
+    const niftiName = niftiFile.name || 'selected.nii.gz';
+    triggerDownload(niftiFile, niftiName);
+  }
+
+  if (typeof nrrdUrl === 'string' && nrrdUrl.length > 0) {
+    const response = await fetch(nrrdUrl);
+    if (!response.ok) {
+      throw new Error(`NRRD 다운로드 준비 실패: ${response.status}`);
+    }
+    const nrrdBlob = await response.blob();
+    triggerDownload(nrrdBlob, 'inferred.nrrd');
+  }
+}
+
 export async function renderMeshFromNrrdUrl(nrrdUrl, modelName) {
+  window.CURRENT_SEGMENTATION_MODEL = modelName;
   const meshes = await requestMeshesFromSegmentationNrrdUrl(nrrdUrl, modelName);
   threeMeshes = meshes;
   initMeshMap(meshes);
@@ -113,11 +141,8 @@ export async function renderMeshFromNrrdUrl(nrrdUrl, modelName) {
 }
 
 export async function renderVolumeMeshAndSlices(niiUrl, nrrdUrl, scene, camera, renderer, controls) {
-  const meshes = await renderMeshFromNrrdUrl(nrrdUrl, 'Liver-PV-5section');
-
-    // ✅ 서버 색상 기반 Niivue colormap 생성
-
-  const colorMap = getColorMapByModel('Liver-PV-5section');
+  const meshes = await renderMeshFromNrrdUrl(nrrdUrl, 'HCC-CT-PP30');
+  const colorMap = getColorMapByModel('HCC-CT-PP30');
   const segCmap = makeNiivueColormapFromLabelColorMap(colorMap);
 
   const niiImage = await NVImage.loadFromUrl({
@@ -166,7 +191,7 @@ export async function renderVolumeMeshAndSlices(niiUrl, nrrdUrl, scene, camera, 
   // logVolumeAndMeshStats(nvRender, camera, controls);
   meshController = new MeshController(meshes, scene, lassoEditor, camera);
   meshController.setRenderer(renderer);
-  meshController.buildMeshControllers(bottomView.volumes[1], 'Liver-PV-5section');
+  meshController.buildMeshControllers(bottomView.volumes[1], '');
   return meshes;
 }
 
@@ -192,6 +217,14 @@ export async function handleConvertNiftiTo3D(niftiFile, segmentationModel) {
       (msg) => { status.textContent = msg; }
     );
     console.log("✅ NRRD URL:", nrrdUrl);
+
+    try {
+      await downloadInferenceArtifacts(niftiFile, nrrdUrl);
+      status.textContent = '✅ 추론 결과 다운로드 완료';
+    } catch (downloadError) {
+      console.warn('추론 결과 자동 다운로드 실패:', downloadError);
+      status.textContent = `⚠️ 결과 다운로드 실패: ${downloadError.message}`;
+    }
 
     // ✅ 서버 색상 기반 Niivue colormap 생성
     const colorMap = getColorMapByModel(segmentationModel);
@@ -271,6 +304,21 @@ export async function loadTestVolumes() {
   meshes = await renderVolumeMeshAndSlices(niiUrl, nrrdUrl, scene, camera, renderer, controls);
 }
 
+export async function loadTestVolumesFromFiles(niiFile, nrrdFile) {
+  if (!(niiFile instanceof File)) {
+    throw new Error('NIfTI 파일(.nii/.nii.gz)이 필요합니다.');
+  }
+  if (!(nrrdFile instanceof File)) {
+    throw new Error('NRRD 파일(.nrrd)이 필요합니다.');
+  }
+
+  const nrrdUrl = URL.createObjectURL(nrrdFile);
+  niiUrl = URL.createObjectURL(niiFile);
+
+  meshes = await renderVolumeMeshAndSlices(niiUrl, nrrdUrl, scene, camera, renderer, controls);
+  return meshes;
+}
+
 function disposeMesh(mesh) {
   if (!mesh) return;
   scene.remove(mesh);
@@ -346,7 +394,7 @@ function addMeshsToScene(meshes) {
 }
 
 window.addMeshsToScene = addMeshsToScene;
-window.bindMeshControllers = () => meshController.bindMeshControllers;
+window.bindMeshControllers = (meshes) => meshController?.bindMeshControllers(meshes);
 
 function getMeshByLabel(label) {
   return meshMap[label];

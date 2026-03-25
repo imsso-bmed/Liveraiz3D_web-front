@@ -1,6 +1,10 @@
 import * as dicomParser from 'dicom-parser';
 
 const DICOM_FILE_EXTENSIONS = ['.dcm', '.dicom'];
+const PIXEL_DATA_TAG = 'x7fe00010';
+const TEXT_VR_SET = new Set([
+  'AE', 'AS', 'CS', 'DA', 'DS', 'DT', 'IS', 'LO', 'LT', 'PN', 'SH', 'ST', 'TM', 'UC', 'UI', 'UR', 'UT',
+]);
 
 const toSafeString = (dataSet, tag) => (dataSet.string(tag) || '').trim();
 
@@ -26,10 +30,103 @@ const isLikelyDicomFile = (file) => {
   return !name.includes('.');
 };
 
+const readDicomPrimitiveValue = (dataSet, tag, vr, index = 0) => {
+  if (!vr || TEXT_VR_SET.has(vr)) {
+    const value = dataSet.string(tag, index);
+    return value == null ? null : value.trim();
+  }
+
+  switch (vr) {
+    case 'US': return dataSet.uint16(tag, index) ?? null;
+    case 'SS': return dataSet.int16(tag, index) ?? null;
+    case 'UL': return dataSet.uint32(tag, index) ?? null;
+    case 'SL': return dataSet.int32(tag, index) ?? null;
+    case 'FL': return dataSet.float(tag, index) ?? null;
+    case 'FD': return dataSet.double(tag, index) ?? null;
+    case 'AT': return dataSet.attributeTag(tag) ?? null;
+    default: {
+      const value = dataSet.string(tag, index);
+      return value == null ? null : value.trim();
+    }
+  }
+};
+
+const buildDicomMetadataObject = (dataSet, depth = 0) => {
+  if (!dataSet?.elements || depth > 4) {
+    return {};
+  }
+
+  const result = {};
+  const tags = Object.keys(dataSet.elements).sort();
+
+  for (const tag of tags) {
+    const element = dataSet.elements[tag];
+    if (!element) continue;
+
+    const vr = element.vr || 'UN';
+    const length = Number.isFinite(element.length) ? element.length : null;
+
+    if (tag === PIXEL_DATA_TAG) {
+      result[tag] = {
+        vr,
+        length,
+        value: '[omitted pixel data]'
+      };
+      continue;
+    }
+
+    if (Array.isArray(element.items)) {
+      result[tag] = {
+        vr,
+        length,
+        value: element.items.map((item) => buildDicomMetadataObject(item?.dataSet, depth + 1)),
+      };
+      continue;
+    }
+
+    let value = null;
+    let parsed = false;
+    const vm = dataSet.numStringValues(tag);
+
+    if (Number.isFinite(vm) && vm > 1) {
+      const values = [];
+      for (let i = 0; i < vm; i += 1) {
+        try {
+          values.push(readDicomPrimitiveValue(dataSet, tag, vr, i));
+        } catch {
+          values.push(null);
+        }
+      }
+      value = values;
+      parsed = true;
+    } else {
+      try {
+        value = readDicomPrimitiveValue(dataSet, tag, vr, 0);
+        parsed = true;
+      } catch {
+        parsed = false;
+      }
+    }
+
+    if (!parsed || value == null || (typeof value === 'string' && value.length === 0)) {
+      value = `[binary or unsupported: vr=${vr}, length=${length ?? 'unknown'}]`;
+    }
+
+    result[tag] = {
+      vr,
+      length,
+      value,
+    };
+  }
+
+  return result;
+};
+
 async function parseSingleDicomFile(file) {
   const arrayBuffer = await file.arrayBuffer();
   const byteArray = new Uint8Array(arrayBuffer);
-  const dataSet = dicomParser.parseDicom(byteArray);
+  const dataSet = dicomParser.parseDicom(byteArray, { untilTag: PIXEL_DATA_TAG });
+  const fullMetadata = buildDicomMetadataObject(dataSet);
 
   return {
     patientName: toSafeString(dataSet, 'x00100010'),
@@ -42,6 +139,7 @@ async function parseSingleDicomFile(file) {
     seriesDescription: toSafeString(dataSet, 'x0008103e'),
     instanceNumber: toSafeNumber(dataSet, 'x00200013'),
     sopInstanceUid: toSafeString(dataSet, 'x00080018'),
+    fullMetadata,
   };
 }
 
@@ -51,6 +149,76 @@ const sortSeries = (seriesList) => {
     if (score(a) !== score(b)) return score(a) - score(b);
     return (a.seriesDescription || '').localeCompare(b.seriesDescription || '');
   });
+};
+
+const stringifyForCompare = (value) => {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return '';
+  }
+};
+
+const summarizeSeriesMetadata = (metadataByInstance) => {
+  if (!Array.isArray(metadataByInstance) || metadataByInstance.length === 0) {
+    return {
+      commonMetadata: {},
+      varyingTags: [],
+      metadataByInstanceCompact: [],
+    };
+  }
+
+  const allMetadata = metadataByInstance.map((instance) => instance?.metadata || {});
+  const candidateTags = Array.from(
+    new Set(allMetadata.flatMap((metadata) => Object.keys(metadata || {})))
+  );
+
+  const commonMetadata = {};
+  const varyingTags = [];
+
+  for (const tag of candidateTags) {
+    const baseValue = allMetadata[0]?.[tag];
+    const baseString = stringifyForCompare(baseValue);
+    let allSame = true;
+
+    for (let index = 1; index < allMetadata.length; index += 1) {
+      const current = allMetadata[index];
+      if (!(tag in current) || stringifyForCompare(current[tag]) !== baseString) {
+        allSame = false;
+        break;
+      }
+    }
+
+    if (allSame) {
+      commonMetadata[tag] = baseValue;
+    } else {
+      varyingTags.push(tag);
+    }
+  }
+
+  const metadataByInstanceCompact = metadataByInstance.map((instance) => {
+    const compactMetadata = {};
+    const currentMetadata = instance?.metadata || {};
+    varyingTags.forEach((tag) => {
+      if (tag in currentMetadata) {
+        compactMetadata[tag] = currentMetadata[tag];
+      }
+    });
+
+    return {
+      fileName: instance.fileName,
+      filePath: instance.filePath,
+      instanceNumber: instance.instanceNumber,
+      sopInstanceUid: instance.sopInstanceUid,
+      metadata: compactMetadata,
+    };
+  });
+
+  return {
+    commonMetadata,
+    varyingTags,
+    metadataByInstanceCompact,
+  };
 };
 
 export async function parseDicomFiles(fileList) {
@@ -87,15 +255,31 @@ export async function parseDicomFiles(fileList) {
         modality: item.modality || '-',
         instances: 0,
         filePaths: [],
+        metadataByInstance: [],
       });
     }
     const target = seriesMap.get(seriesKey);
     target.instances += 1;
     target.filePaths.push(item.filePath);
+    target.metadataByInstance.push({
+      fileName: item.fileName,
+      filePath: item.filePath,
+      instanceNumber: item.instanceNumber,
+      sopInstanceUid: item.sopInstanceUid,
+      metadata: item.fullMetadata,
+    });
   });
 
   const representative = parsed[0] || {};
-  const series = sortSeries(Array.from(seriesMap.values()));
+  const series = sortSeries(Array.from(seriesMap.values())).map((item) => {
+    const summary = summarizeSeriesMetadata(item.metadataByInstance);
+    return {
+      ...item,
+      commonMetadata: summary.commonMetadata,
+      varyingTags: summary.varyingTags,
+      metadataByInstanceCompact: summary.metadataByInstanceCompact,
+    };
+  });
 
   return {
     totalSelected: files.length,

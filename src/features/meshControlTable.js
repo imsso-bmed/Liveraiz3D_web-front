@@ -55,7 +55,6 @@ export class MeshController {
     const labelValue = mesh.label || mesh.userData?.label;
     const labelMap = getLabelMapByModel(modelName);
     const labelText = labelMap[labelValue] || `Label ${labelValue}`;
-    console.log('labelText', labelText);
     const row = document.createElement('div');
 
     row.classList.add('mesh-row');
@@ -111,7 +110,6 @@ export class MeshController {
     sliderGroup.style.alignItems = 'center';
     sliderGroup.style.gap = '8px';
 
-    console.log("🎛️ dataset:", dataset);
     const mesh = getMeshByLabel(dataset.label);
     const initialOpacity = mesh.material.opacity ?? 0.7;
     const applyTransparencyConfig = (targetMesh, opacityValue) => {
@@ -119,15 +117,7 @@ export class MeshController {
       targetMesh.material.opacity = opacityValue;
       Object.assign(targetMesh.material, {
         transparent: isTransparent,
-        depthWrite: !isTransparent,
-        depthTest: !isTransparent,
-        side: THREE.DoubleSide,
-        blending: THREE.NormalBlending
       });
-      if ("forceSinglePass" in targetMesh.material) {
-        targetMesh.material.forceSinglePass = true;
-      }
-      targetMesh.renderOrder = isTransparent ? 2 : 1;
       targetMesh.material.needsUpdate = true;
     };
     applyTransparencyConfig(mesh, initialOpacity);
@@ -200,23 +190,9 @@ export class MeshController {
         return;
       }
 
-      // 가시성 토글
-      // const visibilityCheckbox = row.querySelector('input[type="checkbox"]');
-      // visibilityCheckbox.checked = mesh.visible;
-      // visibilityCheckbox.onchange = () => {
-      //   mesh.visible = visibilityCheckbox.checked;
-      //   renderer.render(scene, camera);
-      // };
-
       // 불투명도 슬라이더
       const opacitySlider = row.querySelector('input[type="range"]');
       mesh.material.opacity = opacitySlider.value;
-      const isTransparent = mesh.material.opacity < 1.0;
-      mesh.material.transparent = isTransparent;
-      mesh.material.depthWrite = !isTransparent;
-      mesh.material.depthTest = !isTransparent;
-      mesh.material.side = THREE.DoubleSide;
-      mesh.renderOrder = isTransparent ? 2 : 1;
     });
   }
 

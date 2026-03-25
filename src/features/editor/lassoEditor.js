@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { UndoManager } from './undoManager.js';
-import { generateMeshFromNrrdBlob } from '../viewer/renderNrrdMesh.js';
+import { generateMeshFromNrrdBlob } from '../viewer/renderNrrdMesh';
 import { serialize } from "./nrrd.js";
 import { computeLabelVolumesDict } from '../viewer/niiViewer.js';
 
@@ -53,15 +53,6 @@ export class LassoEditor {
         this.previewOpacity = 0.3; // 미리보기 투명도
         this.lastUpdateTime = 0; // 성능 최적화용
 
-        // ✅ 좌표계 보정 설정
-        const offset = {
-            x: 0,    // = -103.3
-            y: 0,   // = -112.5
-            z: 0, // = -136.4
-        };
-        this.coordinateOffset = offset;
-        this.useLPSToRASConversion = false;
-
         this.resizeCanvas();
         window.addEventListener('resize', () => this.resizeCanvas());
 
@@ -69,6 +60,74 @@ export class LassoEditor {
         this.boundOnMouseDown = this.onMouseDown.bind(this);
         this.boundOnMouseMove = this.onMouseMove.bind(this);
         this.boundOnMouseUp = this.onMouseUp.bind(this);
+    }
+
+    getNativeVoxelToWorldMatrix(volume) {
+        const affineRows = this.getNativeVoxelToWorldAffineRows(volume);
+        if (!affineRows) {
+            return null;
+        }
+
+        const matrix = new THREE.Matrix4();
+        matrix.set(
+            affineRows[0][0], affineRows[0][1], affineRows[0][2], affineRows[0][3],
+            affineRows[1][0], affineRows[1][1], affineRows[1][2], affineRows[1][3],
+            affineRows[2][0], affineRows[2][1], affineRows[2][2], affineRows[2][3],
+            0, 0, 0, 1
+        );
+        return matrix;
+    }
+
+    getNativeVoxelToWorldAffineRows(volume) {
+        const affine = volume?.hdr?.affine;
+        if (!Array.isArray(affine) || affine.length < 3) {
+            return null;
+        }
+
+        if (Array.isArray(affine[0])) {
+            return [
+                [Number(affine[0][0]) || 0, Number(affine[0][1]) || 0, Number(affine[0][2]) || 0, Number(affine[0][3]) || 0],
+                [Number(affine[1][0]) || 0, Number(affine[1][1]) || 0, Number(affine[1][2]) || 0, Number(affine[1][3]) || 0],
+                [Number(affine[2][0]) || 0, Number(affine[2][1]) || 0, Number(affine[2][2]) || 0, Number(affine[2][3]) || 0]
+            ];
+        }
+
+        if (affine.length >= 12) {
+            return [
+                [Number(affine[0]) || 0, Number(affine[1]) || 0, Number(affine[2]) || 0, Number(affine[3]) || 0],
+                [Number(affine[4]) || 0, Number(affine[5]) || 0, Number(affine[6]) || 0, Number(affine[7]) || 0],
+                [Number(affine[8]) || 0, Number(affine[9]) || 0, Number(affine[10]) || 0, Number(affine[11]) || 0]
+            ];
+        }
+
+        return null;
+    }
+
+    worldToNativeVoxel(worldPos, volume) {
+        const voxelToWorld = this.getNativeVoxelToWorldMatrix(volume);
+        if (!voxelToWorld) {
+            return null;
+        }
+
+        const worldToVoxel = voxelToWorld.clone().invert();
+        const voxel = worldPos.clone().applyMatrix4(worldToVoxel);
+        return {
+            x: voxel.x,
+            y: voxel.y,
+            z: voxel.z
+        };
+    }
+
+    clampVoxelToVolume(voxel, dims) {
+        const roundedX = Math.round(voxel.x);
+        const roundedY = Math.round(voxel.y);
+        const roundedZ = Math.round(voxel.z);
+
+        return {
+            x: Math.max(0, Math.min(dims[0] - 1, roundedX)),
+            y: Math.max(0, Math.min(dims[1] - 1, roundedY)),
+            z: Math.max(0, Math.min(dims[2] - 1, roundedZ))
+        };
     }
 
     // ✅ 메시와 볼륨의 좌표 시스템 상세 분석
@@ -415,12 +474,12 @@ export class LassoEditor {
             console.log(`    Bounding Box Min: [${volBbox.min.map(v => v.toFixed(2)).join(', ')}]`);
             console.log(`    Bounding Box Max: [${volBbox.max.map(v => v.toFixed(2)).join(', ')}]`);
 
-            // 변환 행렬 정보
-            if (volume.matRAS) {
-                console.log("    RAS 변환 행렬:");
-                for (let i = 0; i < 16; i += 4) {
-                    console.log(`      [${volume.matRAS.slice(i, i + 4).map(v => v.toFixed(3)).join(', ')}]`);
-                }
+            const affineRows = this.getNativeVoxelToWorldAffineRows(volume);
+            if (affineRows) {
+                console.log("    hdr.affine (native voxel -> world):");
+                affineRows.forEach((row) => {
+                    console.log(`      [${row.map(v => v.toFixed(3)).join(', ')}]`);
+                });
             }
         }
 
@@ -480,12 +539,7 @@ export class LassoEditor {
             const pixDims = volume.hdr.pixDims.slice(1, 4);
             const center = volume.mmCenter || [0, 0, 0];
 
-            // ✅ 백엔드 메시 변환 역변환 적용
-            const correctedMeshCenter = this.applyBackendMeshTransformReverse(meshCenter);
-            console.log(`변환된 메시 중심점: (${correctedMeshCenter.x.toFixed(2)}, ${correctedMeshCenter.y.toFixed(2)}, ${correctedMeshCenter.z.toFixed(2)})`);
-
-            // RAS 행렬을 고려한 변환 테스트
-            const voxelIndices = this.worldToVoxelIndices(correctedMeshCenter, dims, pixDims, center, volume);
+            const voxelIndices = this.worldToVoxelIndices(meshCenter, dims, pixDims, center, volume);
             if (voxelIndices) {
                 const { x, y, z } = voxelIndices;
                 const idx = x + y * dims[0] + z * dims[0] * dims[1];
@@ -534,8 +588,6 @@ export class LassoEditor {
 
     // ✅ 메시-볼륨 좌표 정렬 검증 (새로 추가)
     validateMeshVolumeAlignment(mesh) {
-        console.log("💡 적용된 coordinateOffset:", this.coordinateOffset,
-            "useLPSToRASConversion:", this.useLPSToRASConversion);
         if (!mesh || !this.nvMulti || !this.nvMulti.volumes || !this.nvMulti.volumes[1]) {
             console.warn("⚠️ 메시 또는 볼륨이 없어 정렬 검증을 건너뜁니다.");
             return;
@@ -596,11 +648,8 @@ export class LassoEditor {
                 positions[i * 3 + 2]
             );
 
-            // 백엔드 메시 변환 역적용
-            const correctedVertexPos = this.applyBackendMeshTransformReverse(vertexPos);
-
             // world → voxel 인덱스로 변환
-            const voxelPos = this.worldToVoxelWithRAS(correctedVertexPos, volume);
+            const voxelPos = this.worldToVoxelWithRAS(vertexPos, volume);
             if (!voxelPos) continue;
 
             const idx = voxelPos.x + voxelPos.y * dims[0] + voxelPos.z * dims[0] * dims[1];
@@ -640,11 +689,11 @@ export class LassoEditor {
     analyzeMisalignmentCause(mesh, volume, meshLabel) {
         console.log("\n🔬 [정렬 불일치 원인 분석]");
 
-        // RAS 행렬 상태 확인
-        if (volume.matRAS && volume.matRAS.length >= 16) {
-            console.log("RAS 행렬 존재 확인:", volume.matRAS.slice(0, 12).map(v => v.toFixed(3)).join(', '));
+        const affineRows = this.getNativeVoxelToWorldAffineRows(volume);
+        if (affineRows) {
+            console.log("hdr.affine 확인:", affineRows.map((row) => row.map((value) => value.toFixed(3)).join(', ')).join(' | '));
         } else {
-            console.warn("⚠️ RAS 행렬이 없습니다. 기본 변환을 사용합니다.");
+            console.warn("⚠️ hdr.affine이 없습니다. 기본 변환을 사용합니다.");
         }
 
         // 메시와 볼륨의 좌표계 범위 비교
@@ -747,55 +796,7 @@ export class LassoEditor {
                 console.log(`메시 중심점과의 거리: ${distance.toFixed(1)}mm`);
 
                 if (distance > 50) {
-                    console.error(`❌ 메시와 볼륨 라벨이 ${distance.toFixed(1)}mm 떨어져 있습니다! 좌표계 불일치 확실`);
-
-                    // ✅ LPS ↔ RAS 좌표계 변환 시도
-                    console.log("🔄 LPS ↔ RAS 좌표계 변환 시도...");
-
-                    // LPS → RAS: X와 Y를 반전 (Z는 그대로)
-                    const rasConvertedCenter = {
-                        x: -centerWorld.x,
-                        y: -centerWorld.y,
-                        z: centerWorld.z
-                    };
-
-                    const rasDistance = Math.sqrt(
-                        Math.pow(rasConvertedCenter.x - meshCenter.x, 2) +
-                        Math.pow(rasConvertedCenter.y - meshCenter.y, 2) +
-                        Math.pow(rasConvertedCenter.z - meshCenter.z, 2)
-                    );
-
-                    console.log(`LPS→RAS 변환 후 거리: ${rasDistance.toFixed(1)}mm`);
-                    console.log(`변환된 중심점: (${rasConvertedCenter.x.toFixed(1)}, ${rasConvertedCenter.y.toFixed(1)}, ${rasConvertedCenter.z.toFixed(1)})`);
-
-                    if (rasDistance < distance * 0.5) {
-                        // LPS → RAS 변환이 효과적인 경우
-                        console.log("✅ LPS → RAS 변환이 효과적입니다. 좌표계 변환 적용");
-                        this.useLPSToRASConversion = true;
-                        this.coordinateOffset = {
-                            x: rasConvertedCenter.x - meshCenter.x,
-                            y: rasConvertedCenter.y - meshCenter.y,
-                            z: rasConvertedCenter.z - meshCenter.z
-                        };
-                    } else {
-                        // 단순 오프셋 보정
-                        console.log("💡 단순 오프셋 보정 적용");
-                        this.useLPSToRASConversion = false;
-                        const offset = {
-                            x: centerWorld.x - meshCenter.x,
-                            y: centerWorld.y - meshCenter.y,
-                            z: centerWorld.z - meshCenter.z
-                        };
-                        this.coordinateOffset = offset;
-                    }
-
-                    console.log(`💡 적용된 좌표 보정값: (${this.coordinateOffset.x.toFixed(1)}, ${this.coordinateOffset.y.toFixed(1)}, ${this.coordinateOffset.z.toFixed(1)})`);
-
-                    // 보정값 저장 (라쏘 편집 시 사용)
-                    // this.coordinateOffset = offset;
-                } else {
-                    // 좌표계가 일치하면 보정값 제거
-                    this.coordinateOffset = { x: 0, y: 0, z: 0 };
+                    console.error(`❌ 메시와 볼륨 라벨이 ${distance.toFixed(1)}mm 떨어져 있습니다! hdr.affine 기준 좌표계를 다시 확인해야 합니다.`);
                 }
             }
         } else {
@@ -813,41 +814,22 @@ export class LassoEditor {
             console.log("📏 pixDims:", pixDims);
             console.log("🎯 center:", center);
 
-            let voxelX, voxelY, voxelZ;
-
-            if (volume && volume.matRAS && volume.matRAS.length >= 16) {
-                // ✅ worldToVoxelWithRAS와 동일한 방식 사용
-                const result = this.worldToVoxelWithRAS(worldPos, volume);
-                if (result) {
-                    voxelX = result.x;
-                    voxelY = result.y;
-                    voxelZ = result.z;
-                    console.log(`✅ RAS 기반 변환: (${voxelX.toFixed(2)}, ${voxelY.toFixed(2)}, ${voxelZ.toFixed(2)})`);
+            if (volume) {
+                const voxel = this.worldToNativeVoxel(worldPos, volume);
+                if (voxel) {
+                    const clamped = this.clampVoxelToVolume(voxel, dims);
+                    console.log(`✅ affine 기반 변환: (${voxel.x.toFixed(2)}, ${voxel.y.toFixed(2)}, ${voxel.z.toFixed(2)})`);
+                    console.log(`🎯 최종 Voxel 좌표: (${clamped.x}, ${clamped.y}, ${clamped.z})`);
+                    return clamped;
                 }
             }
 
-            // ✅ fallback
-            if (voxelX === undefined || isNaN(voxelX)) {
-                voxelX = (worldPos.x - center[0]) / pixDims[0] + dims[0] / 2;
-                voxelY = (worldPos.y - center[1]) / pixDims[1] + dims[1] / 2;
-                voxelZ = (worldPos.z - center[2]) / pixDims[2] + dims[2] / 2;
-            }
-
-            // ✅ 반올림 + 클램핑
-            voxelX = Math.round(voxelX);
-            voxelY = Math.round(voxelY);
-            voxelZ = Math.round(voxelZ);
-
-            const clampedX = Math.max(0, Math.min(dims[0] - 1, voxelX));
-            const clampedY = Math.max(0, Math.min(dims[1] - 1, voxelY));
-            const clampedZ = Math.max(0, Math.min(dims[2] - 1, voxelZ));
-
-            if (voxelX !== clampedX || voxelY !== clampedY || voxelZ !== clampedZ) {
-                console.warn(`⚠️ 범위 초과 → 클램핑: (${voxelX}, ${voxelY}, ${voxelZ}) → (${clampedX}, ${clampedY}, ${clampedZ})`);
-            }
-
-            console.log(`🎯 최종 Voxel 좌표: (${clampedX}, ${clampedY}, ${clampedZ})`);
-            return { x: clampedX, y: clampedY, z: clampedZ };
+            const voxelX = (worldPos.x - center[0]) / pixDims[0] + dims[0] / 2;
+            const voxelY = (worldPos.y - center[1]) / pixDims[1] + dims[1] / 2;
+            const voxelZ = (worldPos.z - center[2]) / pixDims[2] + dims[2] / 2;
+            const clamped = this.clampVoxelToVolume({ x: voxelX, y: voxelY, z: voxelZ }, dims);
+            console.log(`🎯 최종 Voxel 좌표: (${clamped.x}, ${clamped.y}, ${clamped.z})`);
+            return clamped;
         } catch (error) {
             console.error("❌ worldToVoxelIndices 변환 실패:", error);
             return null;
@@ -874,79 +856,30 @@ export class LassoEditor {
     //     console.log(`선택 메시 라벨: ${this.getSelectedMeshLabel()}`);
     // }
 
-    // ✅ RAS 행렬을 이용한 월드 -> 복셀 역변환 (수정됨)
+    // Legacy name. The actual contract is native voxel <-> world via hdr.affine.
     worldToVoxelWithRAS(worldPos, volume) {
         try {
-            console.log("🔍 [worldToVoxelWithRAS] RAS 행렬 3×3 회전부:",
-                volume.matRAS?.slice(0, 3),
-                volume.matRAS?.slice(4, 7),
-                volume.matRAS?.slice(8, 11)
-            );
-            if (!volume.matRAS || volume.matRAS.length < 16) {
-                console.warn("⚠️ RAS 행렬이 없습니다. 기본 변환 사용");
-                return this.worldToVoxelIndices(worldPos,
-                    volume.hdr.dims.slice(1, 4),
+            const dims = volume?.hdr?.dims?.slice(1, 4);
+            if (!dims) {
+                return null;
+            }
+
+            const voxel = this.worldToNativeVoxel(worldPos, volume);
+            if (!voxel) {
+                console.warn("⚠️ affine 기반 역변환 실패. 기본 변환 사용");
+                return this.worldToVoxelIndices(
+                    worldPos,
+                    dims,
                     volume.hdr.pixDims.slice(1, 4),
                     volume.mmCenter || [0, 0, 0],
-                    volume
+                    null
                 );
             }
 
-            const mat = volume.matRAS;
-
-            // Three.js의 Matrix4를 사용하여 역행렬 계산
-            const matrix = new THREE.Matrix4();
-            matrix.set(
-                mat[0], mat[1], mat[2], mat[3],
-                mat[4], mat[5], mat[6], mat[7],
-                mat[8], mat[9], mat[10], mat[11],
-                0, 0, 0, 1
-            );
-
-            const invMatrix = matrix.clone().invert();
-            const invMat = invMatrix.elements;
-
-            // ✅ 백엔드 메시 변환 역변환 적용
-            const backendCorrected = this.applyBackendMeshTransformReverse(worldPos);
-
-            // ✅ 좌표계 보정 적용 (역방향)
-            let adjustedX = backendCorrected.x;
-            let adjustedY = backendCorrected.y;
-            let adjustedZ = backendCorrected.z;
-
-            if (this.coordinateOffset) {
-                adjustedX += this.coordinateOffset.x;
-                adjustedY += this.coordinateOffset.y;
-                adjustedZ += this.coordinateOffset.z;
-            }
-
-            // ✅ RAS → LPS 좌표계 변환 적용 (역방향)
-            if (this.useLPSToRASConversion) {
-                adjustedX = -adjustedX; // X 반전
-                adjustedY = -adjustedY; // Y 반전
-                // Z는 그대로
-            }
-
-            // 월드 좌표를 복셀 좌표로 변환
-            const voxelX = invMat[0] * adjustedX + invMat[4] * adjustedY + invMat[8] * adjustedZ + invMat[12];
-            const voxelY = invMat[1] * adjustedX + invMat[5] * adjustedY + invMat[9] * adjustedZ + invMat[13];
-            const voxelZ = invMat[2] * adjustedX + invMat[6] * adjustedY + invMat[10] * adjustedZ + invMat[14];
-
-            return {
-                x: Math.round(voxelX),
-                y: Math.round(voxelY),
-                z: Math.round(voxelZ)
-            };
-
+            return this.clampVoxelToVolume(voxel, dims);
         } catch (error) {
-            console.warn("⚠️ RAS 역변환 실패:", error);
-            // 폴백: 기본 변환 사용
-            return this.worldToVoxelIndices(worldPos,
-                volume.hdr.dims.slice(1, 4),
-                volume.hdr.pixDims.slice(1, 4),
-                volume.mmCenter || [0, 0, 0],
-                volume
-            );
+            console.warn("⚠️ affine 역변환 실패:", error);
+            return null;
         }
     }
 
@@ -1117,7 +1050,6 @@ export class LassoEditor {
 
     // ✅ 현재 캔버스에 해당하는 라쏘 포인트 가져오기
     getCurrentLassoPoints() {
-        return this.points;
         switch (this.currentCanvas) {
             case 'lassoCanvas':
                 return this.points;
@@ -1304,14 +1236,6 @@ export class LassoEditor {
         console.log("✅ 색상 업데이트 프로세스 완료");
     }
 
-    // ✅ 백엔드 메시 변환을 역으로 적용 (메시 → 볼륨 매핑용)
-    applyBackendMeshTransformReverse(pos) {
-        console.log("🔄 원본 메시 월드 좌표:", pos);
-        const reversed = new THREE.Vector3(-pos.x, pos.z, pos.y);
-        console.log("🔄 역변환 후 메시 좌표:", reversed);
-        return reversed;
-    }
-
     // ✅ 3D 메시 좌표를 각 뷰어의 2D 스크린 좌표로 변환
     projectMeshVertexToScreen(vertex, canvasType) {
         const pos = vertex.clone();
@@ -1380,28 +1304,19 @@ export class LassoEditor {
     // ✅ Niivue 멀티플레인 뷰어 좌표 변환
     projectToNiivueMulti(worldPos) {
         try {
-            // 멀티플레인 뷰어는 여러 슬라이스를 동시에 보여주므로
-            // 현재 활성 슬라이스 또는 중앙 슬라이스 기준으로 변환
-            const volume = this.nvMulti.volumes[0];
-            if (!volume) return null;
+            if (!this.nvMulti || typeof this.nvMulti.mm2frac !== 'function' || typeof this.nvMulti.frac2canvasPos !== 'function') {
+                return null;
+            }
 
-            // 볼륨의 중심점과 크기 정보 사용
-            const center = volume.mmCenter || [0, 0, 0];
-            const dims = volume.hdr.dims.slice(1, 4); // [x, y, z]
-            const pixDims = volume.hdr.pixDims.slice(1, 4); // [dx, dy, dz]
+            const frac = this.nvMulti.mm2frac([worldPos.x, worldPos.y, worldPos.z]);
+            const canvasPos = this.nvMulti.frac2canvasPos(frac);
+            if (!canvasPos || canvasPos.length < 2) {
+                return null;
+            }
 
-            // 월드 좌표를 볼륨 좌표계로 변환
-            const volPos = worldPos.clone().sub(new THREE.Vector3(...center));
-
-            // 각 축별로 정규화된 좌표 계산
-            const normalizedX = (volPos.x / (dims[0] * pixDims[0]) + 0.5);
-            const normalizedY = (volPos.y / (dims[1] * pixDims[1]) + 0.5);
-
-            // 멀티플레인 뷰어의 레이아웃에 따른 스크린 좌표 계산
-            // (보통 4분할 또는 3분할 레이아웃)
             return {
-                x: normalizedX * this.multiOverlay.width * 0.5, // 절반 크기 가정
-                y: normalizedY * this.multiOverlay.height * 0.5
+                x: canvasPos[0],
+                y: canvasPos[1]
             };
         } catch (error) {
             console.warn("⚠️ Niivue Multi 좌표 변환 실패:", error);
@@ -1606,74 +1521,19 @@ export class LassoEditor {
         return editedCount;
     }
 
-    // ✅ RAS 행렬을 고려한 복셀 -> 월드 좌표 변환 (수정됨)
+    // Native voxel -> world via hdr.affine.
     voxelToWorldCoordinates(voxelX, voxelY, voxelZ, volume) {
-        // console.log("🔁 [voxelToWorld] 입력 voxel:", { voxelX, voxelY, voxelZ });
-        // console.log("🔁 matRAS 사용여부:", !!volume.matRAS);
-        // console.log("🔁 RAS 행렬:", volume.matRAS?.slice(0, 12));
-        const dims = volume.hdr.dims.slice(1, 4);
+        const matrix = this.getNativeVoxelToWorldMatrix(volume);
+        if (matrix) {
+            return new THREE.Vector3(voxelX, voxelY, voxelZ).applyMatrix4(matrix);
+        }
+
         const pixDims = volume.hdr.pixDims.slice(1, 4);
-        const center = volume.mmCenter || [0, 0, 0]; // NVImage 에서 mmCenter 속성은 존재하지 않음.
-
-
-        // RAS 행렬이 있으면 우선 사용
-        if (volume.matRAS && volume.matRAS.length >= 16) {
-            const mat = volume.matRAS;
-
-            // 복셀 좌표를 직접 RAS 행렬로 변환
-            // [x y z 1] * matRAS = [worldX worldY worldZ 1]
-            // -209.6519928 , -131.20599365, -191.88299561
-            let worldX = mat[0] * voxelX + mat[1] * voxelY + mat[2] * voxelZ + (-209.6519928);
-            let worldY = mat[4] * voxelX + mat[5] * voxelY + mat[6] * voxelZ + (-131.20599365);
-            let worldZ = mat[8] * voxelX + mat[9] * voxelY + mat[10] * voxelZ + (-191.88299561);
-
-            // ✅ LPS → RAS 좌표계 변환 적용
-            // if (this.useLPSToRASConversion) {
-            //     worldX = -worldX; // X 반전
-            //     worldY = -worldY; // Y 반전
-            //     // Z는 그대로
-            // }
-
-            // ✅ 좌표계 보정 적용
-            // if (this.coordinateOffset) {
-            //     worldX -= this.coordinateOffset.x;
-            //     worldY -= this.coordinateOffset.y;
-            //     worldZ -= this.coordinateOffset.z;
-            // }
-
-            return new THREE.Vector3(worldX, worldY, worldZ);
-        }
-
-        // RAS 행렬이 없으면 기본 변환 사용
-        let worldX = (voxelX) * pixDims[0]
-        let worldY = (voxelY) * pixDims[1]
-        let worldZ = (voxelZ) * pixDims[2]
-
-        // ✅ LPS → RAS 좌표계 변환 적용
-        if (this.useLPSToRASConversion) {
-            worldX = -worldX; // X 반전
-            worldY = -worldY; // Y 반전
-            // Z는 그대로
-        }
-
-        // ✅ 좌표계 보정 적용
-        // if (this.coordinateOffset) {
-        //     worldX -= this.coordinateOffset.x;
-        //     worldY -= this.coordinateOffset.y;
-        //     worldZ -= this.coordinateOffset.z;
-        // }
-
-        const world = new THREE.Vector3(worldX, worldY, worldZ);
-        // 최종 보정값 적용 이후
-        console.log(
-            "[voxel→world 최종]",
-            "voxel:", voxelX, voxelY, voxelZ,
-            "→ world:", world.toArray(),
-            "useLPSToRAS:", this.useLPSToRASConversion,
-            "offset:", this.coordinateOffset
+        return new THREE.Vector3(
+            voxelX * pixDims[0],
+            voxelY * pixDims[1],
+            voxelZ * pixDims[2]
         );
-
-        return new THREE.Vector3(worldX, worldY, worldZ);
     }
 
     // ✅ 라쏘 영역의 바운딩박스 계산 (성능 최적화용)
@@ -2020,8 +1880,7 @@ export class LassoEditor {
 
             const worldPos = this.voxelToWorldCoordinates(0, 0, 0, volume);
             console.log("첫번째 볼셀 월드 좌표 ",this.currentCanvas,  worldPos);
-            console.log("rat 행렬 값", volume.matRAS);
-            console.log("오프셋 좌표", this.coordinateOffset);
+            console.log("affine 값", volume.hdr?.affine);
             console.log("화면 좌표", this.projectMeshVertexToScreen(worldPos, 'threeJS'));
 
             console.log('복셀 중간 좌표');
@@ -2391,7 +2250,8 @@ export class LassoEditor {
         console.log("Edited volumes: ", resultVolumes);
         
         const editedNrrdBlob = this.createNrrdBlobFrom(segVolume);
-        generateMeshFromNrrdBlob(editedNrrdBlob)
+        const modelName = window.CURRENT_SEGMENTATION_MODEL || 'HCC-CT-PP30';
+        generateMeshFromNrrdBlob(editedNrrdBlob, modelName, { smoothShading: true })
             .then((newMeshes) => {
                 this.scene.children
                     .filter(obj => obj.isMesh)
@@ -2431,20 +2291,21 @@ export class LassoEditor {
 
         const type = TYPE_FROM_TA[volume.img?.constructor?.name] || "float";
 
-        // NVImage hdr에서 크기·spacing·origin 추출
-        const sizes           = toPlain(volume.hdr.dims.slice(1, 4));    // [nx, ny, nz]
-        const pix             = toPlain(volume.hdr.pixDims.slice(1, 4)); // [sx, sy, sz]
-        const space           = "left-posterior-superior";
-        const spaceDirections = [[pix[0],0,0],[0,pix[1],0],[0,0,pix[2]]];
-
-        // origin은 srow_x/y/z가 있으면 거기서 추출, 없으면 0,0,0
-        let spaceOrigin = [-209.6519928, -131.20599365, -191.88299561];
-        if (volume.hdr.srow_x && volume.hdr.srow_y && volume.hdr.srow_z) {
-            const ox = parseFloat(volume.hdr.srow_x.split(" ")[3]);
-            const oy = parseFloat(volume.hdr.srow_y.split(" ")[3]);
-            const oz = parseFloat(volume.hdr.srow_z.split(" ")[3]);
-            spaceOrigin = [-209.6519928, -131.20599365, -191.88299561];
-        }
+        // Native voxel -> world affine를 그대로 보존해 재생성한 메쉬도 같은 좌표계에 두기.
+        const sizes = toPlain(volume.hdr.dims.slice(1, 4));    // [nx, ny, nz]
+        const pix = toPlain(volume.hdr.pixDims.slice(1, 4)); // [sx, sy, sz]
+        const affineRows = this.getNativeVoxelToWorldAffineRows(volume);
+        const space = "right-anterior-superior";
+        const spaceDirections = affineRows
+            ? [
+                [affineRows[0][0], affineRows[1][0], affineRows[2][0]],
+                [affineRows[0][1], affineRows[1][1], affineRows[2][1]],
+                [affineRows[0][2], affineRows[1][2], affineRows[2][2]]
+            ]
+            : [[pix[0], 0, 0], [0, pix[1], 0], [0, 0, pix[2]]];
+        const spaceOrigin = affineRows
+            ? [affineRows[0][3], affineRows[1][3], affineRows[2][3]]
+            : [0, 0, 0];
 
         const endian          = "little";
         const encoding        = "raw";
