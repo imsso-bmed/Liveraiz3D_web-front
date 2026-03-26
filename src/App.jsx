@@ -101,6 +101,14 @@ function pickPrimaryNiftiFile(resultFileList) {
   return [...niftiFiles].sort(sortByBaseNameLength)[0];
 }
 
+function flattenSelectableVolumes(summary) {
+  return (summary?.series || []).flatMap((series) => series.acquisitions || []);
+}
+
+function findSelectedVolume(summary, volumeKey) {
+  return flattenSelectableVolumes(summary).find((volume) => volume.volumeKey === volumeKey) || null;
+}
+
 export default function App() {
   const mainModuleRef = useRef(null);
   const testVolumeInputRef = useRef(null);
@@ -125,16 +133,16 @@ export default function App() {
   const [dicomSummary, setDicomSummary] = useState(null);
   const [isDicomParsing, setIsDicomParsing] = useState(false);
   const [dicomParseError, setDicomParseError] = useState('');
-  const [selectedSeriesKey, setSelectedSeriesKey] = useState('');
+  const [selectedVolumeKey, setSelectedVolumeKey] = useState('');
   const [selectedNiftiFile, setSelectedNiftiFile] = useState(null);
   const [selectedNiftiHeaderInfo, setSelectedNiftiHeaderInfo] = useState(null);
   const [isCompressingNifti, setIsCompressingNifti] = useState(false);
   const [selectedSegmentationModel, setSelectedSegmentationModel] = useState(segmentationModels[0]);
   const [inferenceServerStatus, setInferenceServerStatus] = useState('busy');
 
-  const selectedSeriesInfo = useMemo(
-    () => dicomSummary?.series?.find((series) => series.seriesKey === selectedSeriesKey) || null,
-    [dicomSummary, selectedSeriesKey],
+  const selectedVolumeInfo = useMemo(
+    () => findSelectedVolume(dicomSummary, selectedVolumeKey),
+    [dicomSummary, selectedVolumeKey],
   );
 
 
@@ -242,13 +250,13 @@ export default function App() {
     }
   };
 
-  // 로드된 DICOM Series 중 사용자가 선택한 볼륨을 선택했을 때 호출 된다.
-  const handleSlectedSeriesChanged = async (seriesKey, options = {}) => {
+  // 로드된 DICOM group 중 사용자가 선택한 acquisition 볼륨을 선택했을 때 호출된다.
+  const handleSelectedVolumeChanged = async (volumeKey, options = {}) => {
     const summarySource = options.summary ?? dicomSummary;
     const filesSource = options.files ?? allDicomFiles;
     const mod = mainModuleRef.current;
     const statusEl = document.getElementById('status');
-    setSelectedSeriesKey(seriesKey);
+    setSelectedVolumeKey(volumeKey);
     setSelectedNiftiFile(null);
     setSelectedNiftiHeaderInfo(null);
 
@@ -257,27 +265,29 @@ export default function App() {
         await mod.resetWorkspaceForNewInput();
       }
     } catch (err) {
-      console.error('workspace reset failed on series change:', err);
+      console.error('workspace reset failed on volume change:', err);
     }
 
-    const selectedSeries = summarySource?.series?.find((series) => series.seriesKey === seriesKey);
-    if (!selectedSeries) return;
+    const selectedVolume = findSelectedVolume(summarySource, volumeKey);
+    if (!selectedVolume) return;
 
     const namedCommonMetadata = mapDicomMetadataKeysWithNames(
-      pickDicomCoreMetadataOnly(selectedSeries.commonMetadata || {})
+      pickDicomCoreMetadataOnly(selectedVolume.commonMetadata || {})
     );
-    const namedVaryingTags = (selectedSeries.varyingTags || [])
+    const namedVaryingTags = (selectedVolume.varyingTags || [])
       .filter((tag) => isDicomCoreTagKey(tag))
       .map((tag) => formatDicomTagKey(tag));
-    const instanceDiffsForLog = (selectedSeries.metadataByInstanceCompact || selectedSeries.metadataByInstance || []).map((item) => ({
+    const instanceDiffsForLog = (selectedVolume.metadataByInstanceCompact || selectedVolume.metadataByInstance || []).map((item) => ({
       ...item,
       metadata: mapDicomMetadataKeysWithNames(
         pickDicomCoreMetadataOnly(item?.metadata || {})
       ),
     }));
 
-    console.groupCollapsed(`[DICOM META] ${selectedSeries.seriesDescription || '-'} (${seriesKey})`);
-    console.log('selected series', selectedSeries);
+    console.groupCollapsed(
+      `[DICOM META] ${selectedVolume.seriesDescription || '-'} / Acquisition ${selectedVolume.acquisitionNumber ?? '-'} (${volumeKey})`
+    );
+    console.log('selected volume', selectedVolume);
     console.log('common metadata', namedCommonMetadata);
     console.log('varying tags', namedVaryingTags);
     instanceDiffsForLog.forEach((instanceMeta, index) => {
@@ -285,7 +295,7 @@ export default function App() {
     });
     console.groupEnd();
 
-    const selectedPaths = new Set(selectedSeries?.filePaths || []);
+    const selectedPaths = new Set(selectedVolume?.filePaths || []);
     const selectedDicomFiles = (filesSource ?? []).filter((file) =>
       selectedPaths.has(file.webkitRelativePath || file.name)
     );
@@ -293,7 +303,7 @@ export default function App() {
     try {
       const dcm2niix = new Dcm2niix();
       await dcm2niix.init();
-      statusEl && (statusEl.textContent = '선택한 Series 로드 중...');
+      statusEl && (statusEl.textContent = '선택한 Volume 로드 중...');
       const resultFileList = await dcm2niix.input(selectedDicomFiles).run();
       console.log('dcm2niix result', resultFileList);
 
@@ -314,9 +324,9 @@ export default function App() {
       statusEl && (statusEl.textContent = 'nii has been loaded.');
     } catch (err) {
       console.error('dcm2niix worker load/convert failed:', err);
-      statusEl && (statusEl.textContent = `❌ Series 로드 실패: ${err.message}`);
+      statusEl && (statusEl.textContent = `❌ Volume 로드 실패: ${err.message}`);
     }
-  }
+  };
 
   const handleDicomInput = async (files) => {
     const normalizedFiles = Array.from(files || []);
@@ -324,7 +334,7 @@ export default function App() {
     setDicomParseError('');
     setSelectedNiftiFile(null);
     setSelectedNiftiHeaderInfo(null);
-    setSelectedSeriesKey('');
+    setSelectedVolumeKey('');
     setDicomSummary(null);
     setIsConverting3D(false);
 
@@ -352,13 +362,12 @@ export default function App() {
       statusEl && (statusEl.textContent = 'DICOM 파싱 중...');
       const summary = await mod.handleDicomFiles(normalizedFiles);
       setDicomSummary(summary || null);
-      const firstSeriesKey = summary?.series?.[0]?.seriesKey || '';
-      setSelectedSeriesKey(firstSeriesKey);
+      const firstVolumeKey = flattenSelectableVolumes(summary)[0]?.volumeKey || '';
       if (summary) {
         statusEl && (statusEl.textContent = `✅ 파싱 완료 (${summary.parsedCount}/${summary.candidateCount})`);
-        if (summary.series.length === 1 && firstSeriesKey) {
-          statusEl && (statusEl.textContent = '단일 Series 자동 선택 중...');
-          await handleSlectedSeriesChanged(firstSeriesKey, { summary, files: normalizedFiles });
+        if (firstVolumeKey) {
+          statusEl && (statusEl.textContent = '기본 Volume 자동 로드 중...');
+          await handleSelectedVolumeChanged(firstVolumeKey, { summary, files: normalizedFiles });
         }
       } else {
         statusEl && (statusEl.textContent = '진행 중 없음');
@@ -367,7 +376,7 @@ export default function App() {
       console.error(err);
       setDicomSummary(null);
       setDicomParseError(err.message);
-      setSelectedSeriesKey('');
+      setSelectedVolumeKey('');
       statusEl && (statusEl.textContent = `❌ 파싱 오류: ${err.message}`);
     } finally {
       setIsDicomParsing(false);
@@ -379,7 +388,7 @@ export default function App() {
     const statusEl = document.getElementById('status');
 
     if (!selectedNiftiFile) {
-      statusEl && (statusEl.textContent = '❌ 먼저 phase를 선택해 NIfTI를 생성하세요.');
+      statusEl && (statusEl.textContent = '❌ 먼저 Volume을 선택해 NIfTI를 생성하세요.');
       return;
     }
 
@@ -399,20 +408,20 @@ export default function App() {
   const handleDownloadSelectedNifti = () => {
     const statusEl = document.getElementById('status');
 
-    if (!selectedSeriesKey) {
-      statusEl && (statusEl.textContent = '❌ 먼저 Series를 선택하세요.');
+    if (!selectedVolumeKey) {
+      statusEl && (statusEl.textContent = '❌ 먼저 Volume을 선택하세요.');
       return;
     }
 
     if (!selectedNiftiFile) {
-      statusEl && (statusEl.textContent = '❌ 선택한 Series의 NIfTI가 아직 준비되지 않았습니다.');
+      statusEl && (statusEl.textContent = '❌ 선택한 Volume의 NIfTI가 아직 준비되지 않았습니다.');
       return;
     }
 
     const objectUrl = URL.createObjectURL(selectedNiftiFile);
     const anchor = document.createElement('a');
     anchor.href = objectUrl;
-    anchor.download = selectedNiftiFile.name || `${selectedSeriesKey}.nii.gz`;
+    anchor.download = selectedNiftiFile.name || `${selectedVolumeKey}.nii.gz`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
@@ -424,13 +433,13 @@ export default function App() {
   const handleDownloadSelectedNiftiGzip = async () => {
     const statusEl = document.getElementById('status');
 
-    if (!selectedSeriesKey) {
-      statusEl && (statusEl.textContent = '❌ 먼저 Series를 선택하세요.');
+    if (!selectedVolumeKey) {
+      statusEl && (statusEl.textContent = '❌ 먼저 Volume을 선택하세요.');
       return;
     }
 
     if (!selectedNiftiFile) {
-      statusEl && (statusEl.textContent = '❌ 선택한 Series의 NIfTI가 아직 준비되지 않았습니다.');
+      statusEl && (statusEl.textContent = '❌ 선택한 Volume의 NIfTI가 아직 준비되지 않았습니다.');
       return;
     }
 
@@ -439,7 +448,7 @@ export default function App() {
       statusEl && (statusEl.textContent = 'NIfTI gzip 압축 중...');
 
       let blobToDownload = selectedNiftiFile;
-      let downloadName = selectedNiftiFile.name || `${selectedSeriesKey}.nii.gz`;
+      let downloadName = selectedNiftiFile.name || `${selectedVolumeKey}.nii.gz`;
       const isAlreadyGzip = /\.gz$/i.test(downloadName);
 
       if (!isAlreadyGzip) {
@@ -450,7 +459,7 @@ export default function App() {
         const sourceStream = new Blob([await selectedNiftiFile.arrayBuffer()]).stream();
         const gzipStream = sourceStream.pipeThrough(new CompressionStream('gzip'));
         blobToDownload = await new Response(gzipStream).blob();
-        downloadName = `${selectedNiftiFile.name || selectedSeriesKey}.gz`;
+        downloadName = `${selectedNiftiFile.name || selectedVolumeKey}.gz`;
       }
 
       const objectUrl = URL.createObjectURL(blobToDownload);
@@ -573,14 +582,14 @@ export default function App() {
           dicomSummary={dicomSummary}
           isDicomParsing={isDicomParsing}
           dicomParseError={dicomParseError}
-          selectedSeriesKey={selectedSeriesKey}
-          selectedSeriesInfo={selectedSeriesInfo}
+          selectedVolumeKey={selectedVolumeKey}
+          selectedVolumeInfo={selectedVolumeInfo}
           selectedNiftiHeaderInfo={selectedNiftiHeaderInfo}
-          onSelectSeries={handleSlectedSeriesChanged}
-          canDownloadSelectedNifti={Boolean(selectedSeriesKey && selectedNiftiFile)}
+          onSelectVolume={handleSelectedVolumeChanged}
+          canDownloadSelectedNifti={Boolean(selectedVolumeKey && selectedNiftiFile)}
           selectedNiftiFileName={selectedNiftiFile?.name || ''}
           onDownloadSelectedNifti={handleDownloadSelectedNifti}
-          canDownloadSelectedNiftiGzip={Boolean(selectedSeriesKey && selectedNiftiFile && !isCompressingNifti)}
+          canDownloadSelectedNiftiGzip={Boolean(selectedVolumeKey && selectedNiftiFile && !isCompressingNifti)}
           onDownloadSelectedNiftiGzip={handleDownloadSelectedNiftiGzip}
           isCompressingNifti={isCompressingNifti}
         />

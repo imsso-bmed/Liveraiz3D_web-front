@@ -76,6 +76,7 @@ const DICOM_TAG_LABELS = Object.freeze({
   x00281052: 'RescaleIntercept',
   x00281053: 'RescaleSlope',
   x00281054: 'RescaleType',
+  x00400254: 'PerformedProcedureStepDescription',
   x7fe00010: 'PixelData',
 });
 

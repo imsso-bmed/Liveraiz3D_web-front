@@ -13,14 +13,18 @@ const SummaryField = ({ label, value }) => (
   </div>
 );
 
+const getSeriesGroupTitle = (series) => (
+  series?.performedProcedureStepDescription || series?.seriesDescription || '-'
+);
+
 export function DicomSummaryPanel({
   summary,
   isParsing,
   error,
-  selectedSeriesKey,
-  selectedSeriesInfo,
+  selectedVolumeKey,
+  selectedVolumeInfo,
   selectedNiftiHeaderInfo,
-  onSelectSeries,
+  onSelectVolume,
   canDownloadSelectedNifti,
   selectedNiftiFileName,
   onDownloadSelectedNifti,
@@ -34,58 +38,60 @@ export function DicomSummaryPanel({
   useEffect(() => {
     setIsInfoOpen(false);
     setIsNiftiHeaderOpen(false);
-  }, [selectedSeriesKey]);
+  }, [selectedVolumeKey]);
 
-  const selectedSeriesMetadata = selectedSeriesInfo?.metadataByInstance || [];
-  const selectedSeriesCommonMetadata = selectedSeriesInfo?.commonMetadata || {};
-  const selectedSeriesVaryingTags = selectedSeriesInfo?.varyingTags || [];
-  const selectedSeriesCoreVaryingTagsNamed = useMemo(() => (
-    selectedSeriesVaryingTags
+  const selectedVolumeMetadata = selectedVolumeInfo?.metadataByInstance || [];
+  const selectedVolumeCommonMetadata = selectedVolumeInfo?.commonMetadata || {};
+  const selectedVolumeVaryingTags = selectedVolumeInfo?.varyingTags || [];
+  const selectedVolumeCoreVaryingTagsNamed = useMemo(() => (
+    selectedVolumeVaryingTags
       .filter((tag) => isDicomCoreTagKey(tag))
       .map((tag) => formatDicomTagKey(tag))
-  ), [selectedSeriesVaryingTags]);
+  ), [selectedVolumeVaryingTags]);
 
-  const selectedSeriesCommonCoreMetadata = useMemo(
-    () => pickDicomCoreMetadataOnly(selectedSeriesCommonMetadata),
-    [selectedSeriesCommonMetadata],
+  const selectedVolumeCommonCoreMetadata = useMemo(
+    () => pickDicomCoreMetadataOnly(selectedVolumeCommonMetadata),
+    [selectedVolumeCommonMetadata],
   );
-  const selectedSeriesCommonMetadataNamed = useMemo(
-    () => mapDicomMetadataKeysWithNames(selectedSeriesCommonCoreMetadata),
-    [selectedSeriesCommonCoreMetadata],
+  const selectedVolumeCommonMetadataNamed = useMemo(
+    () => mapDicomMetadataKeysWithNames(selectedVolumeCommonCoreMetadata),
+    [selectedVolumeCommonCoreMetadata],
   );
-  const selectedSeriesMetadataNamed = useMemo(() => (
-    selectedSeriesMetadata.map((item) => ({
+  const selectedVolumeMetadataNamed = useMemo(() => (
+    selectedVolumeMetadata.map((item) => ({
       ...item,
       metadata: mapDicomMetadataKeysWithNames(pickDicomCoreMetadataOnly(item?.metadata || {})),
     }))
-  ), [selectedSeriesMetadata]);
+  ), [selectedVolumeMetadata]);
 
   const infoJson = useMemo(() => {
-    if (!isInfoOpen || selectedSeriesMetadata.length === 0) {
+    if (!isInfoOpen || selectedVolumeMetadata.length === 0) {
       return '';
     }
 
     return JSON.stringify(
       {
-        seriesKey: selectedSeriesInfo?.seriesKey,
-        seriesNumber: selectedSeriesInfo?.seriesNumber,
-        seriesDescription: selectedSeriesInfo?.seriesDescription,
-        modality: selectedSeriesInfo?.modality,
-        instances: selectedSeriesInfo?.instances,
-        commonMetadata: selectedSeriesCommonMetadataNamed,
-        varyingTags: selectedSeriesCoreVaryingTagsNamed,
-        metadataByInstance: selectedSeriesMetadataNamed,
+        volumeKey: selectedVolumeInfo?.volumeKey,
+        seriesKey: selectedVolumeInfo?.seriesKey,
+        seriesNumber: selectedVolumeInfo?.seriesNumber,
+        seriesDescription: selectedVolumeInfo?.seriesDescription,
+        acquisitionNumber: selectedVolumeInfo?.acquisitionNumber,
+        modality: selectedVolumeInfo?.modality,
+        instances: selectedVolumeInfo?.instances,
+        commonMetadata: selectedVolumeCommonMetadataNamed,
+        varyingTags: selectedVolumeCoreVaryingTagsNamed,
+        metadataByInstance: selectedVolumeMetadataNamed,
       },
       null,
       2,
     );
   }, [
     isInfoOpen,
-    selectedSeriesInfo,
-    selectedSeriesMetadata,
-    selectedSeriesCommonMetadataNamed,
-    selectedSeriesMetadataNamed,
-    selectedSeriesCoreVaryingTagsNamed,
+    selectedVolumeInfo,
+    selectedVolumeMetadata,
+    selectedVolumeCommonMetadataNamed,
+    selectedVolumeMetadataNamed,
+    selectedVolumeCoreVaryingTagsNamed,
   ]);
 
   const niftiHeaderJson = useMemo(
@@ -116,14 +122,14 @@ export function DicomSummaryPanel({
       </div>
 
       <div className="dicom-summary-section">
-        <h4>Volume List ({summary.series.length})</h4>
+        <h4>Volume List ({summary.volumeCount ?? 0})</h4>
         <div className="dicom-series-actions">
           <button
             id="dicomInfoBtn"
             type="button"
             className="dicom-download-btn"
             onClick={() => setIsInfoOpen(true)}
-            disabled={selectedSeriesMetadata.length === 0}
+            disabled={selectedVolumeMetadata.length === 0}
           >
             Info
           </button>
@@ -155,7 +161,7 @@ export function DicomSummaryPanel({
             {isCompressingNifti ? 'Compressing...' : 'Download NIfTI.GZ'}
           </button>
           <span className="dicom-selected-file" title={selectedNiftiFileName || ''}>
-            {selectedNiftiFileName || 'Series 선택 후 NIfTI 생성'}
+            {selectedNiftiFileName || 'Volume 선택 후 NIfTI 생성'}
           </span>
         </div>
         {summary.series.length === 0 ? (
@@ -172,18 +178,48 @@ export function DicomSummaryPanel({
             </thead>
             <tbody>
               {summary.series.map((item, index) => {
-                const isSelected = selectedSeriesKey === item.seriesKey;
+                const groupTitle = getSeriesGroupTitle(item);
                 return (
-                  <tr
-                    key={item.seriesKey}
-                    className={isSelected ? 'dicom-series-row is-selected' : 'dicom-series-row'}
-                    onClick={() => onSelectSeries?.(item.seriesKey)}
-                  >
-                    <td>{item.seriesNumber == null ? index + 1 : item.seriesNumber}</td>
-                    <td>{item.seriesDescription || '-'}</td>
-                    <td>{item.modality || '-'}</td>
-                    <td>{item.instances}</td>
-                  </tr>
+                  <React.Fragment key={item.seriesKey}>
+                    <tr className="dicom-series-group-row">
+                      <td>{item.seriesNumber == null ? index + 1 : item.seriesNumber}</td>
+                      <td>
+                        <div className="dicom-series-title">{groupTitle}</div>
+                        <div className="dicom-series-subtitle">
+                          {item.seriesDescription && item.seriesDescription !== groupTitle
+                            ? `${item.seriesDescription} · `
+                            : ''}
+                          {item.acquisitionCount > 1
+                            ? `Acquisitions ${item.acquisitionCount}`
+                            : 'Acquisition 1'}
+                        </div>
+                      </td>
+                      <td>{item.modality || '-'}</td>
+                      <td>{item.instances}</td>
+                    </tr>
+                    {(item.acquisitions || []).map((volume) => {
+                      const isSelected = selectedVolumeKey === volume.volumeKey;
+                      const acquisitionLabel = volume.acquisitionNumber == null
+                        ? 'Acquisition -'
+                        : `Acquisition ${volume.acquisitionNumber}`;
+
+                      return (
+                        <tr
+                          key={volume.volumeKey}
+                          className={isSelected ? 'dicom-acquisition-row is-selected' : 'dicom-acquisition-row'}
+                          onClick={() => onSelectVolume?.(volume.volumeKey)}
+                        >
+                          <td>{volume.acquisitionNumber == null ? '-' : volume.acquisitionNumber}</td>
+                          <td>
+                            <div className="dicom-acquisition-title">{acquisitionLabel}</div>
+                            <div className="dicom-acquisition-subtitle">{groupTitle}</div>
+                          </td>
+                          <td>{volume.modality || '-'}</td>
+                          <td>{volume.instances}</td>
+                        </tr>
+                      );
+                    })}
+                  </React.Fragment>
                 );
               })}
             </tbody>

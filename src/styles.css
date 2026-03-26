@@ -237,15 +237,40 @@ header {
   word-break: break-word;
 }
 
-#dicomSummaryContent .dicom-series-row {
+#dicomSummaryContent .dicom-series-group-row {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+#dicomSummaryContent .dicom-series-group-row td {
+  color: #f5f5f5;
+  font-weight: 600;
+}
+
+#dicomSummaryContent .dicom-series-title,
+#dicomSummaryContent .dicom-acquisition-title {
+  color: #f0f0f0;
+}
+
+#dicomSummaryContent .dicom-series-subtitle,
+#dicomSummaryContent .dicom-acquisition-subtitle {
+  margin-top: 2px;
+  color: #9f9f9f;
+  font-size: 10px;
+}
+
+#dicomSummaryContent .dicom-acquisition-row {
   cursor: pointer;
 }
 
-#dicomSummaryContent .dicom-series-row:hover {
+#dicomSummaryContent .dicom-acquisition-row td:nth-child(2) {
+  padding-left: 16px;
+}
+
+#dicomSummaryContent .dicom-acquisition-row:hover {
   background: rgba(0, 123, 255, 0.16);
 }
 
-#dicomSummaryContent .dicom-series-row.is-selected {
+#dicomSummaryContent .dicom-acquisition-row.is-selected {
   background: rgba(0, 123, 255, 0.28);
 }
 

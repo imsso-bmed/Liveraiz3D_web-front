@@ -134,22 +134,43 @@ async function parseSingleDicomFile(file) {
     studyDate: formatDicomDate(toSafeString(dataSet, 'x00080020')),
     studyDescription: toSafeString(dataSet, 'x00081030'),
     modality: toSafeString(dataSet, 'x00080060'),
+    performedProcedureStepDescription: toSafeString(dataSet, 'x00400254'),
     seriesInstanceUid: toSafeString(dataSet, 'x0020000e'),
     seriesNumber: toSafeNumber(dataSet, 'x00200011'),
     seriesDescription: toSafeString(dataSet, 'x0008103e'),
+    acquisitionNumber: toSafeNumber(dataSet, 'x00200012'),
     instanceNumber: toSafeNumber(dataSet, 'x00200013'),
     sopInstanceUid: toSafeString(dataSet, 'x00080018'),
     fullMetadata,
   };
 }
 
+const scoreNullableNumber = (value) => (value == null ? Number.MAX_SAFE_INTEGER : value);
+
 const sortSeries = (seriesList) => {
-  const score = (series) => (series.seriesNumber == null ? Number.MAX_SAFE_INTEGER : series.seriesNumber);
   return seriesList.sort((a, b) => {
-    if (score(a) !== score(b)) return score(a) - score(b);
+    if (scoreNullableNumber(a.seriesNumber) !== scoreNullableNumber(b.seriesNumber)) {
+      return scoreNullableNumber(a.seriesNumber) - scoreNullableNumber(b.seriesNumber);
+    }
     return (a.seriesDescription || '').localeCompare(b.seriesDescription || '');
   });
 };
+
+const sortAcquisitions = (acquisitionList) => acquisitionList.sort((a, b) => {
+  if (scoreNullableNumber(a.acquisitionNumber) !== scoreNullableNumber(b.acquisitionNumber)) {
+    return scoreNullableNumber(a.acquisitionNumber) - scoreNullableNumber(b.acquisitionNumber);
+  }
+
+  return (a.volumeKey || '').localeCompare(b.volumeKey || '');
+});
+
+const buildSeriesKey = (item) => (
+  item.seriesInstanceUid || `unknown-${item.seriesNumber || '-'}-${item.seriesDescription || '-'}`
+);
+
+const buildVolumeKey = (seriesKey, acquisitionNumber) => (
+  `${seriesKey}::acq:${acquisitionNumber == null ? '-' : acquisitionNumber}`
+);
 
 const stringifyForCompare = (value) => {
   try {
@@ -245,23 +266,46 @@ export async function parseDicomFiles(fileList) {
 
   const seriesMap = new Map();
   parsed.forEach((item) => {
-    const seriesKey = item.seriesInstanceUid || `unknown-${item.seriesNumber || '-'}-${item.seriesDescription || '-'}`;
+    const seriesKey = buildSeriesKey(item);
     if (!seriesMap.has(seriesKey)) {
       seriesMap.set(seriesKey, {
         seriesKey,
         seriesInstanceUid: item.seriesInstanceUid || '-',
         seriesNumber: item.seriesNumber,
         seriesDescription: item.seriesDescription || '-',
+        performedProcedureStepDescription: item.performedProcedureStepDescription || '',
         modality: item.modality || '-',
+        instances: 0,
+        filePaths: [],
+        acquisitionsMap: new Map(),
+      });
+    }
+    const targetSeries = seriesMap.get(seriesKey);
+    targetSeries.instances += 1;
+    targetSeries.filePaths.push(item.filePath);
+
+    const volumeKey = buildVolumeKey(seriesKey, item.acquisitionNumber);
+    if (!targetSeries.acquisitionsMap.has(volumeKey)) {
+      targetSeries.acquisitionsMap.set(volumeKey, {
+        volumeKey,
+        acquisitionKey: volumeKey,
+        acquisitionNumber: item.acquisitionNumber,
+        seriesKey,
+        seriesInstanceUid: targetSeries.seriesInstanceUid,
+        seriesNumber: targetSeries.seriesNumber,
+        seriesDescription: targetSeries.seriesDescription,
+        performedProcedureStepDescription: targetSeries.performedProcedureStepDescription,
+        modality: targetSeries.modality,
         instances: 0,
         filePaths: [],
         metadataByInstance: [],
       });
     }
-    const target = seriesMap.get(seriesKey);
-    target.instances += 1;
-    target.filePaths.push(item.filePath);
-    target.metadataByInstance.push({
+
+    const targetAcquisition = targetSeries.acquisitionsMap.get(volumeKey);
+    targetAcquisition.instances += 1;
+    targetAcquisition.filePaths.push(item.filePath);
+    targetAcquisition.metadataByInstance.push({
       fileName: item.fileName,
       filePath: item.filePath,
       instanceNumber: item.instanceNumber,
@@ -272,14 +316,31 @@ export async function parseDicomFiles(fileList) {
 
   const representative = parsed[0] || {};
   const series = sortSeries(Array.from(seriesMap.values())).map((item) => {
-    const summary = summarizeSeriesMetadata(item.metadataByInstance);
+    const acquisitions = sortAcquisitions(Array.from(item.acquisitionsMap.values())).map((acquisition) => {
+      const summary = summarizeSeriesMetadata(acquisition.metadataByInstance);
+      return {
+        ...acquisition,
+        commonMetadata: summary.commonMetadata,
+        varyingTags: summary.varyingTags,
+        metadataByInstanceCompact: summary.metadataByInstanceCompact,
+      };
+    });
+
     return {
-      ...item,
-      commonMetadata: summary.commonMetadata,
-      varyingTags: summary.varyingTags,
-      metadataByInstanceCompact: summary.metadataByInstanceCompact,
+      seriesKey: item.seriesKey,
+      seriesInstanceUid: item.seriesInstanceUid,
+      seriesNumber: item.seriesNumber,
+      seriesDescription: item.seriesDescription,
+      performedProcedureStepDescription: item.performedProcedureStepDescription,
+      modality: item.modality,
+      instances: item.instances,
+      filePaths: item.filePaths,
+      acquisitionCount: acquisitions.length,
+      hasMultipleAcquisitions: acquisitions.length > 1,
+      acquisitions,
     };
   });
+  const volumeCount = series.reduce((count, item) => count + item.acquisitions.length, 0);
 
   return {
     totalSelected: files.length,
@@ -291,6 +352,8 @@ export async function parseDicomFiles(fileList) {
     patientId: representative.patientId || '-',
     studyDate: representative.studyDate || '-',
     studyDescription: representative.studyDescription || '-',
+    seriesCount: series.length,
+    volumeCount,
     series,
     failures,
   };

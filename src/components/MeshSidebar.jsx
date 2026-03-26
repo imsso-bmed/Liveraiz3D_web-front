@@ -5,10 +5,10 @@ export function MeshSidebar({
   dicomSummary,
   isDicomParsing,
   dicomParseError,
-  selectedSeriesKey,
-  selectedSeriesInfo,
+  selectedVolumeKey,
+  selectedVolumeInfo,
   selectedNiftiHeaderInfo,
-  onSelectSeries,
+  onSelectVolume,
   canDownloadSelectedNifti,
   selectedNiftiFileName,
   onDownloadSelectedNifti,
@@ -29,10 +29,10 @@ export function MeshSidebar({
             summary={dicomSummary}
             isParsing={isDicomParsing}
             error={dicomParseError}
-            selectedSeriesKey={selectedSeriesKey}
-            selectedSeriesInfo={selectedSeriesInfo}
+            selectedVolumeKey={selectedVolumeKey}
+            selectedVolumeInfo={selectedVolumeInfo}
             selectedNiftiHeaderInfo={selectedNiftiHeaderInfo}
-            onSelectSeries={onSelectSeries}
+            onSelectVolume={onSelectVolume}
             canDownloadSelectedNifti={canDownloadSelectedNifti}
             selectedNiftiFileName={selectedNiftiFileName}
             onDownloadSelectedNifti={onDownloadSelectedNifti}
