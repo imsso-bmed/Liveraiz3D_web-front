@@ -1,5 +1,5 @@
 import React from 'react';
-import logo from '../images/logo.png';
+import logo from '../images/logo-dark.png';
 
 const logoImgStyle = { height: 36, objectFit: 'contain', display: 'block' };
 
